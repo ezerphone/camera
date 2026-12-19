@@ -73,6 +73,11 @@ object VideoSigner {
     /** רושם את הסרטון ב-[uri] כסרטון שצולם כאן. הקובץ עצמו לא נוגעים בו. */
     fun sign(context: Context, uri: Uri): Boolean = try {
         val (h, len) = fingerprint(context, uri)
+        register(context, h, len)
+    } catch (_: Throwable) { false }
+
+    /** רושם hash+אורך (למשל של עותק חתוך שהגלריה יצרה). */
+    fun register(context: Context, h: String, len: Long): Boolean = try {
         val hashBytes = h.chunked(2).map { it.toInt(16).toByte() }.toByteArray()
         val sig = Signature.getInstance("SHA256withECDSA").apply { initSign(entry().privateKey) }
             .also { it.update(message(hashBytes, len)) }.sign()

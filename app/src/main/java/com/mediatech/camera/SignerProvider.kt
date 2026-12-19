@@ -25,7 +25,12 @@ class SignerProvider : ContentProvider() {
     }
 
     override fun getType(uri: Uri): String? = null
-    override fun insert(uri: Uri, values: ContentValues?): Uri? = null
+    override fun insert(uri: Uri, values: ContentValues?): Uri? {
+        if (uri.lastPathSegment != "register") return null
+        val h = values?.getAsString("h") ?: return null
+        val l = values.getAsLong("l") ?: return null
+        return if (VideoSigner.register(context!!, h, l)) uri else null
+    }
     override fun delete(uri: Uri, selection: String?, selectionArgs: Array<out String>?) = 0
     override fun update(uri: Uri, values: ContentValues?, selection: String?, selectionArgs: Array<out String>?) = 0
 }

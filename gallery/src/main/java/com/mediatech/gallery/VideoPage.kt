@@ -1,0 +1,84 @@
+package com.mediatech.gallery
+
+import android.view.Gravity
+import android.view.View
+import android.widget.LinearLayout
+import android.widget.PopupMenu
+import android.widget.TextView
+
+/**
+ * עמוד רשימה אחד: סרגל עליון + רשת + סרגל פעולות בבחירה.
+ * משמש את לשונית הסרטונים, אלבומים, מועדפים וסל המחזור.
+ */
+class VideoPage(private val a: BaseActivity, private val title: String, private val trash: Boolean = false) : LinearLayout(a) {
+    val grid = VideoGrid(a).apply { trashMode = trash }
+    private val top = LinearLayout(a).apply { gravity = Gravity.CENTER_VERTICAL; setPadding(Ui.dp(a, 6), Ui.dp(a, 8), Ui.dp(a, 6), Ui.dp(a, 4)) }
+    private val selBar = LinearLayout(a).apply {
+        gravity = Gravity.CENTER; visibility = View.GONE
+        setBackgroundColor(Ui.surface(a))
+    }
+    var topContent: View? = null           // תוכן מותאם לסרגל העליון כשלא בבחירה
+    var onMenu: ((View) -> Unit)? = null
+    var onDone: () -> Unit = {}            // אחרי פעולה: רענון
+    var albumName: String? = null          // אם זה אלבום מותאם: אפשר "הסר מהאלבום"
+
+    init {
+        orientation = VERTICAL
+        setBackgroundColor(Ui.bg(a))
+        addView(top, Ui.lp(-1, -2))
+        addView(grid, Ui.lp(-1, 0, 1f))
+        addView(selBar, Ui.lp(-1, Ui.dp(a, 64)))
+        grid.onSelection = { n -> updateBars(n) }
+        updateBars(0)
+    }
+
+    private fun updateBars(n: Int) {
+        top.removeAllViews()
+        if (grid.selecting) {
+            top.addView(Ui.iconBtn(a, "✕") { grid.clearSelection() })
+            top.addView(Ui.text(a, "נבחרו $n", 18f, Ui.fg(a), true), Ui.lp(0, -2, 1f))
+            top.addView(Ui.iconBtn(a, "☰", 18f) { grid.selectedVideos().let { if (it.size < grid.videos.size) { grid.selected.addAll(grid.videos.map { v -> v.id }); grid.startSelecting() } else grid.clearSelection() } })
+            selBar.visibility = View.VISIBLE
+            buildSelBar()
+        } else {
+            selBar.visibility = View.GONE
+            topContent?.let { top.addView(it, Ui.lp(0, -2, 1f)) }
+            if (topContent == null) {
+                top.addView(Ui.iconBtn(a, "›") { a.finish() })
+                top.addView(Ui.text(a, title, 19f, Ui.fg(a), true), Ui.lp(0, -2, 1f))
+            }
+            onMenu?.let { m -> top.addView(Ui.iconBtn(a, "⋮") { v -> m(v) }) }
+        }
+    }
+
+    fun refreshTop() = updateBars(grid.selected.size)
+
+    /** מוסיף שורה (צ'יפים/באנר) מתחת לסרגל העליון */
+    fun insertBelowTop(v: View) { addView(v, 1) }
+
+    private fun act(label: String, glyph: String, danger: Boolean = false, onClick: () -> Unit): View = LinearLayout(a).apply {
+        orientation = VERTICAL; gravity = Gravity.CENTER
+        addView(TextView(a).apply { text = glyph; textSize = 20f; gravity = Gravity.CENTER; setTextColor(if (danger) 0xFFC5221F.toInt() else Ui.fg(a)) })
+        addView(TextView(a).apply { text = label; textSize = 11f; gravity = Gravity.CENTER; setTextColor(Ui.muted(a)) })
+        setOnClickListener { onClick() }
+    }
+
+    private fun buildSelBar() {
+        selBar.removeAllViews()
+        val sel = { grid.selectedVideos() }
+        val w = Ui.lp(0, -1, 1f)
+        if (trash) {
+            selBar.addView(act("שחזר", "↺") { Actions.restore(a, sel()) { grid.clearSelection(); onDone() } }, w)
+            selBar.addView(act("מחק לצמיתות", "🗑", true) { Actions.deleteForever(a, sel()) { grid.clearSelection(); onDone() } }, Ui.lp(0, -1, 1f))
+        } else {
+            selBar.addView(act("שתף", "⇪") { Actions.share(a, sel()) }, w)
+            selBar.addView(act("מועדף", "♡") { Store.get(a).setFavorite(sel().map { it.id }, true); a.toast("נוסף למועדפים"); grid.clearSelection(); onDone() }, Ui.lp(0, -1, 1f))
+            selBar.addView(act("מחק", "🗑") { Actions.confirmTrash(a, sel()) { grid.clearSelection(); onDone() } }, Ui.lp(0, -1, 1f))
+            selBar.addView(act("הוסף", "＋") { Actions.addToAlbum(a, sel()) { grid.clearSelection(); onDone() } }, Ui.lp(0, -1, 1f))
+            albumName?.let { n -> selBar.addView(act("הסר", "−") { Store.get(a).removeFromAlbum(n, sel().map { it.id }); grid.clearSelection(); onDone() }, Ui.lp(0, -1, 1f)) }
+        }
+    }
+
+    /** מחזיר true אם טיפל (סגר מצב בחירה). */
+    fun handleBack(): Boolean { if (grid.selecting) { grid.clearSelection(); return true }; return false }
+}

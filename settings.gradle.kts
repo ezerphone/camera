@@ -7,3 +7,4 @@ dependencyResolutionManagement {
 }
 rootProject.name = "SimpleCamera"
 include(":app")
+include(":gallery")
