@@ -470,7 +470,6 @@ class MainActivity : AppCompatActivity() {
         imageCapture?.targetRotation = surfaceRotation
         videoCapture?.targetRotation = surfaceRotation
         applyTorch()
-        if (mode != Mode.PRO && userEv != 0) runCatching { camera?.cameraControl?.setExposureCompensationIndex(userEv) }
         if (mode == Mode.PRO) initPro()
         applyCamera2Options()
         updateUi()
@@ -630,45 +629,6 @@ class MainActivity : AppCompatActivity() {
 
     // ------------------------------------------------------------------ touch: zoom + focus
     @SuppressLint("ClickableViewAccessibility")
-    private var userEv = 0                 // האינדקס שהמשתמש קבע; נשאר בין נגיעות
-    private var evDrag = false
-    private val evView by lazy {
-        EvSliderView(this).also {
-            it.visibility = View.GONE
-            b.root.addView(it, android.widget.FrameLayout.LayoutParams(dp(44), dp(180)))
-        }
-    }
-    private val hideEv = Runnable { evView.visibility = View.GONE }
-
-    private fun evFractionFromIndex(): Float? {
-        val es = camera?.cameraInfo?.exposureState ?: return null
-        if (!es.isExposureCompensationSupported) return null
-        val r = es.exposureCompensationRange
-        return if (r.upper == r.lower) null else (userEv - r.lower).toFloat() / (r.upper - r.lower)
-    }
-
-    private fun applyEvFraction(f: Float) {
-        val cam = camera ?: return
-        val es = cam.cameraInfo.exposureState
-        if (!es.isExposureCompensationSupported) return
-        val r = es.exposureCompensationRange
-        userEv = (r.lower + f * (r.upper - r.lower)).roundToInt()
-        cam.cameraControl.setExposureCompensationIndex(userEv)
-    }
-
-    private fun showEvNear(x: Float, y: Float) {
-        if (mode == Mode.PRO) return                      // במצב מקצועי יש EV משלו
-        val f = evFractionFromIndex() ?: return
-        evView.fraction = f
-        val w = b.root.width
-        val left = if (x + dp(52) + dp(44) < w) x + dp(52) else x - dp(52) - dp(44)
-        evView.x = left
-        evView.y = (y - dp(90)).coerceIn(dp(80).toFloat(), (b.root.height - dp(260)).toFloat())
-        evView.visibility = View.VISIBLE
-        handler.removeCallbacks(hideEv)
-        handler.postDelayed(hideEv, 2500)
-    }
-
     private fun setupTouch() {
         val scale = ScaleGestureDetector(this, object : ScaleGestureDetector.SimpleOnScaleGestureListener() {
             override fun onScale(d: ScaleGestureDetector): Boolean {
@@ -688,19 +648,6 @@ class MainActivity : AppCompatActivity() {
         })
         var downX = 0f; var downY = 0f; var downT = 0L
         b.preview.setOnTouchListener { _, ev ->
-            // גרירה על מחוון הבהירות
-            if (ev.actionMasked == MotionEvent.ACTION_DOWN && evView.visibility == View.VISIBLE && mode != Mode.PRO &&
-                ev.x in (evView.x - dp(24))..(evView.x + evView.width + dp(24)) &&
-                ev.y in (evView.y - dp(12))..(evView.y + evView.height + dp(12))) evDrag = true
-            if (evDrag) {
-                if (ev.actionMasked == MotionEvent.ACTION_UP || ev.actionMasked == MotionEvent.ACTION_CANCEL) evDrag = false
-                else {
-                    val f = evView.fractionForParentY(ev.y)
-                    evView.fraction = f; applyEvFraction(f)
-                }
-                handler.removeCallbacks(hideEv); handler.postDelayed(hideEv, 2500)
-                return@setOnTouchListener true
-            }
             if (ev.actionMasked == MotionEvent.ACTION_DOWN) { multiTouch = false; downX = ev.x; downY = ev.y; downT = ev.eventTime }
             if (ev.pointerCount > 1) multiTouch = true
             scale.onTouchEvent(ev)
@@ -734,7 +681,6 @@ class MainActivity : AppCompatActivity() {
         r.visibility = View.VISIBLE
         handler.removeCallbacks(hideFocus)
         handler.postDelayed(hideFocus, 1200)
-        showEvNear(x, y)
     }
     private val hideFocus = Runnable { b.focusRing.visibility = View.GONE }
 
