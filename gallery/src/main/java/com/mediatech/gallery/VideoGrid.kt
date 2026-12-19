@@ -79,14 +79,16 @@ class VideoGrid(ctx: Context) : RecyclerView(ctx) {
             val img = ImageView(c).apply { scaleType = ImageView.ScaleType.CENTER_CROP; id = 1 }
             val dur = TextView(c).apply {
                 id = 2; textSize = 11f; setTextColor(Color.WHITE); setShadowLayer(4f, 0f, 1f, 0x99000000.toInt())
+                layoutDirection = View.LAYOUT_DIRECTION_LTR
+                Ui.withIcon(c, this, R.drawable.ic_play_arrow, Color.WHITE, 13, 2)
             }
             val left = TextView(c).apply {
                 id = 3; textSize = 10f; setTextColor(Color.WHITE)
                 background = Ui.round(0x99000000.toInt(), 8, c); setPadding(Ui.dp(c, 6), 1, Ui.dp(c, 6), 1)
             }
-            val ring = TextView(c).apply { id = 4; gravity = Gravity.CENTER; textSize = 13f; setTextColor(Color.WHITE) }
+            val ring = ImageView(c).apply { id = 4; scaleType = ImageView.ScaleType.CENTER_INSIDE; setPadding(Ui.dp(c, 4), Ui.dp(c, 4), Ui.dp(c, 4), Ui.dp(c, 4)); setColorFilter(Color.WHITE) }
             cell.addView(img, FrameLayout.LayoutParams(-1, -1))
-            cell.addView(dur, FrameLayout.LayoutParams(-2, -2, Gravity.TOP or Gravity.START).apply { setMargins(Ui.dp(c, 6), Ui.dp(c, 5), 0, 0) })
+            cell.addView(dur, FrameLayout.LayoutParams(-2, -2, Gravity.TOP or Gravity.LEFT).apply { setMargins(Ui.dp(c, 6), Ui.dp(c, 5), 0, 0) })
             cell.addView(left, FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM or Gravity.END).apply { setMargins(0, 0, Ui.dp(c, 6), Ui.dp(c, 5)) })
             cell.addView(ring, FrameLayout.LayoutParams(Ui.dp(c, 22), Ui.dp(c, 22), Gravity.TOP or Gravity.END).apply { setMargins(0, Ui.dp(c, 6), Ui.dp(c, 6), 0) })
             cell.layoutParams = LayoutParams(-1, -2)
@@ -102,10 +104,10 @@ class VideoGrid(ctx: Context) : RecyclerView(ctx) {
             val img = cell.findViewById<ImageView>(1)
             val dur = cell.findViewById<TextView>(2)
             val left = cell.findViewById<TextView>(3)
-            val ring = cell.findViewById<TextView>(4)
+            val ring = cell.findViewById<ImageView>(4)
             Thumbs.load(context, v, 360, img)
-            dur.visibility = if (Prefs.showDuration(context)) View.VISIBLE else View.GONE
-            dur.text = "▶ " + Ui.duration(v.durMs)
+            dur.visibility = if (v.isVideo && Prefs.showDuration(context)) View.VISIBLE else View.GONE
+            dur.text = Ui.duration(v.durMs)
             if (trashMode && v.expires > 0) {
                 val days = ((v.expires - System.currentTimeMillis() / 1000) / 86400).coerceAtLeast(0)
                 left.visibility = View.VISIBLE; left.text = "$days ימים"
@@ -115,7 +117,7 @@ class VideoGrid(ctx: Context) : RecyclerView(ctx) {
             img.scaleX = if (on) 0.86f else 1f; img.scaleY = img.scaleX
             if (selecting) {
                 ring.visibility = View.VISIBLE
-                ring.text = if (on) "✓" else ""
+                ring.setImageResource(if (on) R.drawable.ic_check else 0)
                 ring.background = Ui.round(if (on) Ui.accent else 0x55000000, 11, context).also {
                     it.setStroke(Ui.dp(context, 2), Color.WHITE)
                 }

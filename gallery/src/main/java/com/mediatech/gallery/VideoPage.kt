@@ -35,19 +35,19 @@ class VideoPage(private val a: BaseActivity, private val title: String, private 
     private fun updateBars(n: Int) {
         top.removeAllViews()
         if (grid.selecting) {
-            top.addView(Ui.iconBtn(a, "✕") { grid.clearSelection() })
+            top.addView(Ui.iconBtn(a, R.drawable.ic_close) { grid.clearSelection() })
             top.addView(Ui.text(a, "נבחרו $n", 18f, Ui.fg(a), true), Ui.lp(0, -2, 1f))
-            top.addView(Ui.iconBtn(a, "☰", 18f) { grid.selectedVideos().let { if (it.size < grid.videos.size) { grid.selected.addAll(grid.videos.map { v -> v.id }); grid.startSelecting() } else grid.clearSelection() } })
+            top.addView(Ui.iconBtn(a, R.drawable.ic_done_all) { grid.selectedVideos().let { if (it.size < grid.videos.size) { grid.selected.addAll(grid.videos.map { v -> v.id }); grid.startSelecting() } else grid.clearSelection() } })
             selBar.visibility = View.VISIBLE
             buildSelBar()
         } else {
             selBar.visibility = View.GONE
             topContent?.let { top.addView(it, Ui.lp(0, -2, 1f)) }
             if (topContent == null) {
-                top.addView(Ui.iconBtn(a, "›") { a.finish() })
+                top.addView(Ui.iconBtn(a, R.drawable.ic_arrow_back) { a.finish() })
                 top.addView(Ui.text(a, title, 19f, Ui.fg(a), true), Ui.lp(0, -2, 1f))
             }
-            onMenu?.let { m -> top.addView(Ui.iconBtn(a, "⋮") { v -> m(v) }) }
+            onMenu?.let { m -> top.addView(Ui.iconBtn(a, R.drawable.ic_more_vert) { v -> m(v) }) }
         }
     }
 
@@ -56,10 +56,10 @@ class VideoPage(private val a: BaseActivity, private val title: String, private 
     /** מוסיף שורה (צ'יפים/באנר) מתחת לסרגל העליון */
     fun insertBelowTop(v: View) { addView(v, 1) }
 
-    private fun act(label: String, glyph: String, danger: Boolean = false, onClick: () -> Unit): View = LinearLayout(a).apply {
+    private fun act(label: String, icon: Int, danger: Boolean = false, onClick: () -> Unit): View = LinearLayout(a).apply {
         orientation = VERTICAL; gravity = Gravity.CENTER
-        addView(TextView(a).apply { text = glyph; textSize = 20f; gravity = Gravity.CENTER; setTextColor(if (danger) 0xFFC5221F.toInt() else Ui.fg(a)) })
-        addView(TextView(a).apply { text = label; textSize = 11f; gravity = Gravity.CENTER; setTextColor(Ui.muted(a)) })
+        addView(Ui.icon(a, icon, 24, if (danger) 0xFFC5221F.toInt() else Ui.fg(a)))
+        addView(TextView(a).apply { text = label; textSize = 11f; gravity = Gravity.CENTER; setTextColor(Ui.muted(a)); setPadding(0, Ui.dp(a, 2), 0, 0) })
         setOnClickListener { onClick() }
     }
 
@@ -68,14 +68,14 @@ class VideoPage(private val a: BaseActivity, private val title: String, private 
         val sel = { grid.selectedVideos() }
         val w = Ui.lp(0, -1, 1f)
         if (trash) {
-            selBar.addView(act("שחזר", "↺") { Actions.restore(a, sel()) { grid.clearSelection(); onDone() } }, w)
-            selBar.addView(act("מחק לצמיתות", "🗑", true) { Actions.deleteForever(a, sel()) { grid.clearSelection(); onDone() } }, Ui.lp(0, -1, 1f))
+            selBar.addView(act("שחזר", R.drawable.ic_restore_from_trash) { Actions.restore(a, sel()) { grid.clearSelection(); onDone() } }, w)
+            selBar.addView(act("מחק לצמיתות", R.drawable.ic_delete, true) { Actions.deleteForever(a, sel()) { grid.clearSelection(); onDone() } }, Ui.lp(0, -1, 1f))
         } else {
-            selBar.addView(act("שתף", "⇪") { Actions.share(a, sel()) }, w)
-            selBar.addView(act("מועדף", "♡") { Store.get(a).setFavorite(sel().map { it.id }, true); a.toast("נוסף למועדפים"); grid.clearSelection(); onDone() }, Ui.lp(0, -1, 1f))
-            selBar.addView(act("מחק", "🗑") { Actions.confirmTrash(a, sel()) { grid.clearSelection(); onDone() } }, Ui.lp(0, -1, 1f))
-            selBar.addView(act("הוסף", "＋") { Actions.addToAlbum(a, sel()) { grid.clearSelection(); onDone() } }, Ui.lp(0, -1, 1f))
-            albumName?.let { n -> selBar.addView(act("הסר", "−") { Store.get(a).removeFromAlbum(n, sel().map { it.id }); grid.clearSelection(); onDone() }, Ui.lp(0, -1, 1f)) }
+            selBar.addView(act("שתף", R.drawable.ic_share) { Actions.share(a, sel()) }, w)
+            selBar.addView(act("מועדף", R.drawable.ic_favorite_border) { Store.get(a).setFavorite(sel().map { it.id }, true); a.toast("נוסף למועדפים"); grid.clearSelection(); onDone() }, Ui.lp(0, -1, 1f))
+            selBar.addView(act("מחק", R.drawable.ic_delete) { Actions.confirmTrash(a, sel()) { grid.clearSelection(); onDone() } }, Ui.lp(0, -1, 1f))
+            selBar.addView(act("הוסף", R.drawable.ic_add) { Actions.addToAlbum(a, sel()) { grid.clearSelection(); onDone() } }, Ui.lp(0, -1, 1f))
+            albumName?.let { n -> selBar.addView(act("הסר", R.drawable.ic_remove) { Store.get(a).removeFromAlbum(n, sel().map { it.id }); grid.clearSelection(); onDone() }, Ui.lp(0, -1, 1f)) }
         }
     }
 

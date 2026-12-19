@@ -11,11 +11,14 @@ import android.provider.MediaStore
 import java.security.MessageDigest
 import java.util.concurrent.Executors
 
+/** פריט מדיה: סרטון (isVideo) או תמונה. סרטונים מוצגים רק אם אומתו; תמונות מוצגות תמיד. */
 data class Video(
     val id: Long, val name: String, val taken: Long, val durMs: Long, val size: Long,
-    val w: Int, val h: Int, val path: String, val modified: Long, val expires: Long
+    val w: Int, val h: Int, val path: String, val modified: Long, val expires: Long,
+    val isVideo: Boolean = true, val ext: Uri? = null
 ) {
-    val uri: Uri get() = ContentUris.withAppendedId(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, id)
+    val uri: Uri get() = ext ?: ContentUris.withAppendedId(
+        if (isVideo) MediaStore.Video.Media.EXTERNAL_CONTENT_URI else MediaStore.Images.Media.EXTERNAL_CONTENT_URI, id)
 }
 
 /** מקור הסרטונים. מציג רק סרטונים שהמצלמה אישרה (בשקט): אין בשום מקום זכר למה שלא אושר. */
@@ -28,7 +31,11 @@ object Repo {
     @Volatile var trashed: List<Video> = emptyList()
     @Volatile var loaded = false
 
+    /** לבדיקות בלבד: משתמש בנתונים שהוזנו ולא קורא מ-MediaStore */
+    @Volatile var fixed = false
+
     fun refresh(ctx: Context, onProgress: ((Int, Int) -> Unit)? = null, done: () -> Unit) {
+        if (fixed) { main.post(done); return }
         val app = ctx.applicationContext
         io.execute {
             val store = Store.get(app)
@@ -56,7 +63,8 @@ object Repo {
         raw.forEachIndexed { i, v ->
             progress?.let { p -> main.post { p(i + 1, raw.size) } }
             val c = store.cache(v.id)
-            val ok = if (c != null && c.size == v.size && c.mod == v.modified && (c.ok || now - v.modified > 600)) c.ok
+            val ok = if (!v.isVideo) true
+            else if (c != null && c.size == v.size && c.mod == v.modified && (c.ok || now - v.modified > 600)) c.ok
             else {
                 val r = try {
                     val (h, len) = fingerprint(ctx, v.uri)
@@ -70,8 +78,16 @@ object Repo {
         return out
     }
 
-    private fun query(ctx: Context, trashed: Boolean): List<Video> {
-        val proj = arrayOf(
+    private fun query(ctx: Context, trashed: Boolean): List<Video> =
+        (query(ctx, trashed, true) + query(ctx, trashed, false)).sortedByDescending { it.taken }
+
+    private fun query(ctx: Context, trashed: Boolean, videos: Boolean): List<Video> {
+        val proj = if (!videos) arrayOf(
+            MediaStore.Images.Media._ID, MediaStore.Images.Media.DISPLAY_NAME, MediaStore.Images.Media.DATE_TAKEN,
+            MediaStore.Images.Media.DATE_ADDED, MediaStore.Images.Media.SIZE, MediaStore.Images.Media.SIZE,
+            MediaStore.Images.Media.WIDTH, MediaStore.Images.Media.HEIGHT, MediaStore.Images.Media.RELATIVE_PATH,
+            MediaStore.Images.Media.DATE_MODIFIED, MediaStore.MediaColumns.DATE_EXPIRES
+        ) else arrayOf(
             MediaStore.Video.Media._ID, MediaStore.Video.Media.DISPLAY_NAME, MediaStore.Video.Media.DATE_TAKEN,
             MediaStore.Video.Media.DATE_ADDED, MediaStore.Video.Media.DURATION, MediaStore.Video.Media.SIZE,
             MediaStore.Video.Media.WIDTH, MediaStore.Video.Media.HEIGHT, MediaStore.Video.Media.RELATIVE_PATH,
@@ -83,12 +99,13 @@ object Repo {
             putInt(MediaStore.QUERY_ARG_MATCH_TRASHED, if (trashed) MediaStore.MATCH_ONLY else MediaStore.MATCH_EXCLUDE)
         }
         val list = ArrayList<Video>()
-        ctx.contentResolver.query(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, proj, args, null)?.use { c ->
+        val coll = if (videos) MediaStore.Video.Media.EXTERNAL_CONTENT_URI else MediaStore.Images.Media.EXTERNAL_CONTENT_URI
+        ctx.contentResolver.query(coll, proj, args, null)?.use { c ->
             while (c.moveToNext()) {
                 val added = c.getLong(3)
                 val taken = c.getLong(2).let { if (it > 0) it else added * 1000 }
-                list.add(Video(c.getLong(0), c.getString(1) ?: "", taken, c.getLong(4), c.getLong(5),
-                    c.getInt(6), c.getInt(7), c.getString(8) ?: "", c.getLong(9), c.getLong(10)))
+                list.add(Video(c.getLong(0), c.getString(1) ?: "", taken, if (videos) c.getLong(4) else 0L, c.getLong(5),
+                    c.getInt(6), c.getInt(7), c.getString(8) ?: "", c.getLong(9), c.getLong(10), videos))
             }
         }
         return list

@@ -5,7 +5,6 @@ import android.os.Bundle
 import android.view.Gravity
 import android.widget.LinearLayout
 import android.widget.ScrollView
-import android.widget.Switch
 import android.widget.TextView
 import androidx.appcompat.app.AlertDialog
 
@@ -16,7 +15,7 @@ class SettingsActivity : BaseActivity() {
         super.onCreate(savedInstanceState)
         val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setBackgroundColor(Ui.bg(this@SettingsActivity)) }
         val top = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL; setPadding(Ui.dp(this@SettingsActivity, 6), Ui.dp(this@SettingsActivity, 8), Ui.dp(this@SettingsActivity, 6), Ui.dp(this@SettingsActivity, 4)) }
-        top.addView(Ui.iconBtn(this, "›") { finish() })
+        top.addView(Ui.iconBtn(this, R.drawable.ic_arrow_back) { finish() })
         top.addView(Ui.text(this, "הגדרות", 19f, Ui.fg(this), true))
         list = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         root.addView(top, Ui.lp(-1, -2))
@@ -33,7 +32,7 @@ class SettingsActivity : BaseActivity() {
         col.addView(Ui.text(this, title, 15f))
         if (sub != null) col.addView(Ui.text(this, sub, 12f, Ui.muted(this)))
         r.addView(col, Ui.lp(0, -2, 1f))
-        if (switch != null) r.addView(Switch(this).apply { isChecked = switch.first; setOnCheckedChangeListener { _, c -> switch.second(c) } })
+        if (switch != null) r.addView(com.google.android.material.materialswitch.MaterialSwitch(this).apply { isChecked = switch.first; setOnCheckedChangeListener { _, c -> switch.second(c) } })
         else if (onClick != null) r.setOnClickListener { onClick() }
         list.addView(r)
     }

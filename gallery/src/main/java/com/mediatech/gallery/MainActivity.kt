@@ -21,9 +21,10 @@ import androidx.core.content.ContextCompat
 import java.util.Calendar
 
 fun openPlayer(ctx: Context, v: Video, list: List<Video>) {
-    ctx.startActivity(Intent(ctx, PlayerActivity::class.java)
-        .putExtra("ids", list.map { it.id }.toLongArray())
-        .putExtra("index", list.indexOfFirst { it.id == v.id }.coerceAtLeast(0)))
+    val same = list.filter { it.isVideo == v.isVideo }
+    ctx.startActivity(Intent(ctx, if (v.isVideo) PlayerActivity::class.java else ViewerActivity::class.java)
+        .putExtra("ids", same.map { it.id }.toLongArray())
+        .putExtra("index", same.indexOfFirst { it.id == v.id }.coerceAtLeast(0)))
 }
 
 class MainActivity : BaseActivity() {
@@ -36,8 +37,9 @@ class MainActivity : BaseActivity() {
     private var tab = 0
     private var loadingText: TextView? = null
 
-    private val perm = if (Build.VERSION.SDK_INT >= 33) Manifest.permission.READ_MEDIA_VIDEO else Manifest.permission.READ_EXTERNAL_STORAGE
-    private val askPerm = registerForActivityResult(ActivityResultContracts.RequestPermission()) { reload() }
+    private val perms = if (Build.VERSION.SDK_INT >= 33) arrayOf(Manifest.permission.READ_MEDIA_VIDEO, Manifest.permission.READ_MEDIA_IMAGES)
+    else arrayOf(Manifest.permission.READ_EXTERNAL_STORAGE)
+    private val askPerm = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { reload() }
 
     override fun onCreate(savedInstanceState: android.os.Bundle?) {
         super.onCreate(savedInstanceState)
@@ -48,9 +50,10 @@ class MainActivity : BaseActivity() {
         videosPage = VideoPage(this, "").apply {
             topContent = LinearLayout(this@MainActivity).apply {
                 gravity = Gravity.CENTER_VERTICAL
-                addView(Ui.iconBtn(this@MainActivity, "⚙", 20f, Ui.muted(this@MainActivity)) { startActivity(Intent(this@MainActivity, SettingsActivity::class.java)) })
+                addView(Ui.iconBtn(this@MainActivity, R.drawable.ic_settings, 22, Ui.muted(this@MainActivity)) { startActivity(Intent(this@MainActivity, SettingsActivity::class.java)) })
                 addView(TextView(this@MainActivity).apply {
-                    text = "⌕  חיפוש בסרטונים"; textSize = 14f; setTextColor(Ui.muted(this@MainActivity))
+                    text = "חיפוש בגלריה"; textSize = 14f; setTextColor(Ui.muted(this@MainActivity))
+                    Ui.withIcon(this@MainActivity, this, R.drawable.ic_search)
                     background = Ui.round(Ui.chip(this@MainActivity), 22, this@MainActivity)
                     gravity = Gravity.CENTER_VERTICAL or Gravity.START
                     setPadding(Ui.dp(this@MainActivity, 16), 0, Ui.dp(this@MainActivity, 16), 0)
@@ -96,16 +99,16 @@ class MainActivity : BaseActivity() {
         albums.visibility = if (i == 1) View.VISIBLE else View.GONE
         search.visibility = if (i == 2) View.VISIBLE else View.GONE
         navRow.removeAllViews()
-        listOf("סרטונים" to "▦", "אלבומים" to "◫", "חיפוש" to "⌕").forEachIndexed { idx, (label, glyph) ->
+        listOf("גלריה" to R.drawable.ic_view_module, "אלבומים" to R.drawable.ic_photo_library, "חיפוש" to R.drawable.ic_search).forEachIndexed { idx, (label, glyph) ->
             val on = idx == i
             navRow.addView(LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER
-                addView(TextView(context).apply {
-                    text = glyph; textSize = 16f; gravity = Gravity.CENTER
-                    setTextColor(if (on) Ui.accent else Ui.muted(context))
-                    if (on) background = Ui.round(0xFFDBE6FF.toInt(), 13, context)
-                    minWidth = Ui.dp(context, 46); minHeight = Ui.dp(context, 26)
-                })
+                addView(android.widget.ImageView(context).apply {
+                    setImageResource(glyph); scaleType = android.widget.ImageView.ScaleType.CENTER_INSIDE
+                    setColorFilter(if (on) Ui.accent else Ui.muted(context))
+                    setPadding(Ui.dp(context, 14), Ui.dp(context, 4), Ui.dp(context, 14), Ui.dp(context, 4))
+                    background = if (on) Ui.round(if (Ui.night(context)) 0xFF243B66.toInt() else 0xFFDBE6FF.toInt(), 16, context) else null
+                }, LinearLayout.LayoutParams(Ui.dp(context, 56), Ui.dp(context, 30)))
                 addView(TextView(context).apply {
                     text = label; textSize = 11f; gravity = Gravity.CENTER
                     setTextColor(if (on) Ui.accent else Ui.muted(context))
@@ -119,7 +122,7 @@ class MainActivity : BaseActivity() {
         if (i == 1) albums.refresh()
     }
 
-    private fun hasPerm() = ContextCompat.checkSelfPermission(this, perm) == PackageManager.PERMISSION_GRANTED
+    private fun hasPerm() = perms.all { ContextCompat.checkSelfPermission(this, it) == PackageManager.PERMISSION_GRANTED }
 
     private fun reloadQuiet() = Repo.refresh(this) { render() }
 
@@ -145,28 +148,31 @@ class MainActivity : BaseActivity() {
     }
 
     private fun showPermission() = centered {
-        addView(TextView(context).apply { text = "▶"; textSize = 40f; gravity = Gravity.CENTER; setTextColor(Ui.accent)
-            background = Ui.round(0xFFDBE6FF.toInt(), 28, context); minWidth = Ui.dp(context, 96); minHeight = Ui.dp(context, 96) })
+        addView(android.widget.ImageView(context).apply { setImageResource(R.drawable.ic_play_arrow); setColorFilter(Ui.accent)
+            scaleType = android.widget.ImageView.ScaleType.CENTER_INSIDE; setPadding(Ui.dp(context, 26), Ui.dp(context, 26), Ui.dp(context, 26), Ui.dp(context, 26))
+            background = Ui.round(0xFFDBE6FF.toInt(), 28, context) }, LinearLayout.LayoutParams(Ui.dp(context, 96), Ui.dp(context, 96)))
         addView(Ui.text(context, "ברוכים הבאים", 19f, Ui.fg(context), true).apply { gravity = Gravity.CENTER; setPadding(0, Ui.dp(context, 16), 0, Ui.dp(context, 8)) })
-        addView(Ui.text(context, "כדי להציג את הסרטונים שלך, האפליקציה צריכה גישה לסרטונים במכשיר.", 14f, Ui.muted(context)).apply { gravity = Gravity.CENTER })
+        addView(Ui.text(context, "כדי להציג את התמונות והסרטונים שלך, האפליקציה צריכה גישה למדיה במכשיר.", 14f, Ui.muted(context)).apply { gravity = Gravity.CENTER })
         addView(TextView(context).apply {
             text = "אפשר גישה"; textSize = 14f; setTextColor(android.graphics.Color.WHITE); gravity = Gravity.CENTER
             background = Ui.round(Ui.accent, 24, context); setPadding(Ui.dp(context, 28), Ui.dp(context, 12), Ui.dp(context, 28), Ui.dp(context, 12))
-            setOnClickListener { askPerm.launch(perm) }
+            setOnClickListener { askPerm.launch(perms) }
         }, Ui.lp(-2, -2).apply { topMargin = Ui.dp(context, 22) })
     }
 
     private fun showLoading() = centered {
         addView(android.widget.ProgressBar(context))
-        addView(Ui.text(context, "טוען סרטונים…", 18f, Ui.fg(context), true).apply { gravity = Gravity.CENTER; setPadding(0, Ui.dp(context, 16), 0, Ui.dp(context, 6)) })
+        addView(Ui.text(context, "טוען…", 18f, Ui.fg(context), true).apply { gravity = Gravity.CENTER; setPadding(0, Ui.dp(context, 16), 0, Ui.dp(context, 6)) })
         loadingText = Ui.text(context, "זה יקרה רק בפעם הראשונה", 13f, Ui.muted(context)).apply { gravity = Gravity.CENTER }
         addView(loadingText)
     }
 
     private fun showEmpty() = centered {
-        addView(Ui.text(context, "🎞", 40f).apply { gravity = Gravity.CENTER })
-        addView(Ui.text(context, "אין סרטונים עדיין", 19f, Ui.fg(context), true).apply { gravity = Gravity.CENTER; setPadding(0, Ui.dp(context, 14), 0, Ui.dp(context, 6)) })
-        addView(Ui.text(context, "סרטונים שתצלם יופיעו כאן", 14f, Ui.muted(context)).apply { gravity = Gravity.CENTER })
+        addView(android.widget.ImageView(context).apply { setImageResource(R.drawable.ic_video_library); setColorFilter(Ui.muted(context))
+            scaleType = android.widget.ImageView.ScaleType.CENTER_INSIDE; setPadding(Ui.dp(context, 26), Ui.dp(context, 26), Ui.dp(context, 26), Ui.dp(context, 26))
+            background = Ui.round(Ui.chip(context), 28, context) }, LinearLayout.LayoutParams(Ui.dp(context, 96), Ui.dp(context, 96)))
+        addView(Ui.text(context, "אין פריטים עדיין", 19f, Ui.fg(context), true).apply { gravity = Gravity.CENTER; setPadding(0, Ui.dp(context, 14), 0, Ui.dp(context, 6)) })
+        addView(Ui.text(context, "תמונות וסרטונים שתצלם יופיעו כאן", 14f, Ui.muted(context)).apply { gravity = Gravity.CENTER })
     }
 }
 
@@ -179,7 +185,7 @@ class AlbumsView(private val a: BaseActivity) : LinearLayout(a) {
         setBackgroundColor(Ui.bg(a))
         val top = LinearLayout(a).apply { gravity = Gravity.CENTER_VERTICAL; setPadding(Ui.dp(a, 16), Ui.dp(a, 12), Ui.dp(a, 8), Ui.dp(a, 4)) }
         top.addView(Ui.text(a, "אלבומים", 22f, Ui.fg(a), true), Ui.lp(0, -2, 1f))
-        top.addView(Ui.iconBtn(a, "＋") { Actions.promptName(a, "אלבום חדש") { n -> Store.get(a).createAlbum(n); refresh() } })
+        top.addView(Ui.iconBtn(a, R.drawable.ic_add) { Actions.promptName(a, "אלבום חדש") { n -> Store.get(a).createAlbum(n); refresh() } })
         addView(top, Ui.lp(-1, -2))
         addView(ScrollView(a).apply { addView(grid) }, Ui.lp(-1, 0, 1f))
     }
@@ -225,7 +231,7 @@ class SearchView(private val a: BaseActivity) : LinearLayout(a) {
         orientation = VERTICAL
         setBackgroundColor(Ui.bg(a))
         input.apply {
-            hint = "⌕  חיפוש"; textSize = 14f; setSingleLine(); setTextColor(Ui.fg(a)); setHintTextColor(Ui.muted(a))
+            hint = "חיפוש"; textSize = 14f; Ui.withIcon(a, this, R.drawable.ic_search); gravity = Gravity.CENTER_VERTICAL; setSingleLine(); setTextColor(Ui.fg(a)); setHintTextColor(Ui.muted(a))
             background = Ui.round(Ui.chip(a), 22, a); setPadding(Ui.dp(a, 16), 0, Ui.dp(a, 16), 0)
             imeOptions = android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH
             addTextChangedListener(object : android.text.TextWatcher {
@@ -274,7 +280,7 @@ class SearchView(private val a: BaseActivity) : LinearLayout(a) {
             val rec = Store.get(a).recent()
             if (rec.isNotEmpty()) {
                 filters.addView(Ui.text(a, "חיפושים אחרונים", 15f, Ui.fg(a), true).apply { setPadding(Ui.dp(a, 16), Ui.dp(a, 14), Ui.dp(a, 16), Ui.dp(a, 4)) })
-                rec.forEach { r -> filters.addView(Ui.text(a, "↺   $r", 15f).apply {
+                rec.forEach { r -> filters.addView(Ui.withIcon(a, Ui.text(a, r, 15f), R.drawable.ic_history, Ui.muted(a), 22, 16).apply {
                     setPadding(Ui.dp(a, 18), Ui.dp(a, 10), Ui.dp(a, 18), Ui.dp(a, 10)); setOnClickListener { input.setText(r); input.setSelection(r.length) } }) }
             }
             grid.visibility = View.GONE
@@ -293,7 +299,7 @@ class SearchView(private val a: BaseActivity) : LinearLayout(a) {
                     4 -> Calendar.getInstance().apply { timeInMillis = v.taken }.let { it.get(Calendar.YEAR) == now.get(Calendar.YEAR) && it.get(Calendar.MONTH) == now.get(Calendar.MONTH) }
                     else -> true
                 } &&
-                when (dur) { 1 -> v.durMs <= 60_000; 2 -> v.durMs in 60_000..300_000; 3 -> v.durMs > 300_000; else -> true }
+                when (dur) { 1 -> v.isVideo && v.durMs <= 60_000; 2 -> v.isVideo && v.durMs in 60_000..300_000; 3 -> v.isVideo && v.durMs > 300_000; else -> true }
         }
     }
 }

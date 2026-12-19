@@ -46,13 +46,33 @@ object Ui {
 
     fun text(c: Context, s: CharSequence, sp: Float = 14f, color: Int = fg(c), bold: Boolean = false) = TextView(c).apply {
         text = s; textSize = sp; setTextColor(color)
+        textDirection = View.TEXT_DIRECTION_RTL; textAlignment = View.TEXT_ALIGNMENT_VIEW_START
         if (bold) setTypeface(typeface, android.graphics.Typeface.BOLD)
     }
 
-    fun iconBtn(c: Context, glyph: String, sp: Float = 20f, color: Int = fg(c), onClick: (View) -> Unit) = TextView(c).apply {
-        text = glyph; textSize = sp; setTextColor(color); gravity = Gravity.CENTER
-        minimumWidth = dp(c, 44); minimumHeight = dp(c, 44)
+    /** אייקון וקטורי (Material) בצבע נתון. */
+    fun icon(c: Context, res: Int, sizeDp: Int = 24, color: Int = fg(c)) = ImageView(c).apply {
+        setImageResource(res); setColorFilter(color); scaleType = ImageView.ScaleType.CENTER_INSIDE
+        layoutParams = LinearLayout.LayoutParams(dp(c, sizeDp), dp(c, sizeDp))
+    }
+
+    /** כפתור אייקון עם אזור מגע של 48dp וריפל. */
+    fun iconBtn(c: Context, res: Int, sizeDp: Int = 24, color: Int = fg(c), onClick: (View) -> Unit) = ImageView(c).apply {
+        setImageResource(res); setColorFilter(color); scaleType = ImageView.ScaleType.CENTER_INSIDE
+        val pad = dp(c, (48 - sizeDp) / 2)
+        setPadding(pad, pad, pad, pad)
+        layoutParams = LinearLayout.LayoutParams(dp(c, 48), dp(c, 48))
+        val tv = android.util.TypedValue(); c.theme.resolveAttribute(android.R.attr.selectableItemBackgroundBorderless, tv, true)
+        if (tv.resourceId != 0) setBackgroundResource(tv.resourceId)
         setOnClickListener { onClick(it) }
+    }
+
+    /** טקסט עם אייקון בתחילת השורה (למשל שורת חיפוש). */
+    fun withIcon(c: Context, tv: TextView, res: Int, color: Int = muted(c), sizeDp: Int = 20, gap: Int = 10): TextView {
+        val d = androidx.core.content.ContextCompat.getDrawable(c, res)!!.mutate()
+        d.setTint(color); d.setBounds(0, 0, dp(c, sizeDp), dp(c, sizeDp))
+        tv.setCompoundDrawablesRelative(d, null, null, null); tv.compoundDrawablePadding = dp(c, gap)
+        return tv
     }
 
     fun chipView(c: Context, label: String, on: Boolean, onClick: () -> Unit) = TextView(c).apply {
@@ -100,6 +120,8 @@ object Ui {
 object Thumbs {
     private val cache = LruCache<Long, Bitmap>(220)
     private val io = Executors.newFixedThreadPool(3)
+
+    fun put(id: Long, b: Bitmap) = cache.put(id, b)
 
     fun load(ctx: Context, v: Video, px: Int, into: ImageView) {
         into.tag = v.id
@@ -198,7 +220,7 @@ object Actions {
     fun addToAlbum(a: BaseActivity, vs: List<Video>, onDone: () -> Unit) {
         val store = Store.get(a)
         val names = store.albums()
-        val items = (listOf("＋ אלבום חדש") + names).toTypedArray()
+        val items = (listOf("+  אלבום חדש") + names).toTypedArray()
         AlertDialog.Builder(a).setTitle("הוספה לאלבום").setItems(items) { _, i ->
             if (i == 0) promptName(a, "אלבום חדש") { n -> store.addToAlbum(n, vs.map { it.id }); onDone() }
             else { store.addToAlbum(names[i - 1], vs.map { it.id }); onDone() }

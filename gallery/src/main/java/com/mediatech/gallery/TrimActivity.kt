@@ -49,7 +49,7 @@ class TrimActivity : BaseActivity() {
         player = ExoPlayer.Builder(this).build().apply { setMediaItem(MediaItem.fromUri(video.uri)); prepare() }
         val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setBackgroundColor(Color.BLACK) }
         val top = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL; setPadding(Ui.dp(context, 10), Ui.dp(context, 24), Ui.dp(context, 14), Ui.dp(context, 8)) }
-        top.addView(Ui.iconBtn(this, "✕", 18f, Color.WHITE) { finish() })
+        top.addView(Ui.iconBtn(this, R.drawable.ic_close, 24, Color.WHITE) { finish() })
         top.addView(Ui.text(this, "חיתוך", 17f, Color.WHITE, true).apply { gravity = Gravity.CENTER }, Ui.lp(0, -2, 1f))
         saveBtn = Ui.text(this, "שמור", 16f, 0xFF8FB4FF.toInt(), true).apply { setOnClickListener { save() } }
         top.addView(saveBtn)
@@ -72,10 +72,10 @@ class TrimActivity : BaseActivity() {
         root.addView(frame, Ui.lp(-1, -2).apply { setMargins(Ui.dp(this@TrimActivity, 16), Ui.dp(this@TrimActivity, 12), Ui.dp(this@TrimActivity, 16), 0) })
         label = Ui.text(this, "", 13f, 0xFFDDDDDD.toInt()).apply { gravity = Gravity.CENTER; layoutDirection = View.LAYOUT_DIRECTION_LTR; setPadding(0, Ui.dp(context, 10), 0, Ui.dp(context, 8)) }
         root.addView(label, Ui.lp(-1, -2))
-        root.addView(Ui.iconBtn(this, "▶ תצוגה מקדימה", 14f, Color.WHITE) {
+        root.addView(Ui.withIcon(this, Ui.text(this, "תצוגה מקדימה", 14f, Color.WHITE).apply { gravity = Gravity.CENTER }, R.drawable.ic_play_arrow, Color.WHITE, 20, 6).apply { setOnClickListener {
             val s = slider.values[0].toLong(); player.seekTo(s); player.play()
             h.postDelayed({ player.pause() }, (slider.values[1] - slider.values[0]).toLong())
-        }, Ui.lp(-1, Ui.dp(this, 48)).apply { bottomMargin = Ui.dp(this@TrimActivity, 24) })
+        } }, Ui.lp(-1, Ui.dp(this, 48)).apply { bottomMargin = Ui.dp(this@TrimActivity, 24) })
         setContentView(root)
         updateLabel()
 

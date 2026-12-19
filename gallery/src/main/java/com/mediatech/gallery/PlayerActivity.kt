@@ -14,6 +14,7 @@ import android.view.GestureDetector
 import android.view.View
 import android.view.WindowManager
 import android.widget.FrameLayout
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.PopupMenu
 import android.widget.SeekBar
@@ -42,14 +43,17 @@ class PlayerActivity : BaseActivity() {
     private lateinit var topBar: LinearLayout
     private lateinit var bottom: LinearLayout
     private lateinit var actions: LinearLayout
-    private lateinit var playBtn: TextView
+    private lateinit var playBtn: ImageView
     private lateinit var seek: SeekBar
     private lateinit var tPos: TextView
     private lateinit var tDur: TextView
-    private lateinit var favBtn: TextView
-    private lateinit var muteBtn: TextView
+    private lateinit var favBtn: ImageView
+    private lateinit var muteBtn: ImageView
     private lateinit var skipLabel: TextView
     private val h = Handler(Looper.getMainLooper())
+    private var external = false
+    private var verifying = true
+    private lateinit var spinner: android.widget.ProgressBar
     private var dragging = false
     private var controlsOn = true
     private var scale = 1f
@@ -72,7 +76,19 @@ class PlayerActivity : BaseActivity() {
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         ids = intent.getLongArrayExtra("ids") ?: LongArray(0)
         index = intent.getIntExtra("index", 0)
-        list = Repo.byIds(ids)
+        val data = intent.data
+        if (intent.action == Intent.ACTION_VIEW && data != null) {
+            // "פתח באמצעות": קובץ מבחוץ. ייפתח רק אם עבר אימות (בדיקה ב-load)
+            external = true
+            var name = "סרטון"; var size = 0L
+            try { contentResolver.query(data, null, null, null, null)?.use { c ->
+                if (c.moveToFirst()) {
+                    c.getColumnIndex(android.provider.OpenableColumns.DISPLAY_NAME).takeIf { it >= 0 }?.let { name = c.getString(it) ?: name }
+                    c.getColumnIndex(android.provider.OpenableColumns.SIZE).takeIf { it >= 0 }?.let { size = c.getLong(it) }
+                }
+            } } catch (_: Throwable) {}
+            list = listOf(Video(-1, name, System.currentTimeMillis(), 0, size, 0, 0, "", 0, 0, true, data))
+        } else list = Repo.byIds(ids).filter { it.isVideo }
         if (list.isEmpty()) { finish(); return }
         index = index.coerceIn(0, list.size - 1)
 
@@ -95,17 +111,20 @@ class PlayerActivity : BaseActivity() {
             setPadding(Ui.dp(context, 8), Ui.dp(context, 24), Ui.dp(context, 8), Ui.dp(context, 8))
             background = GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, intArrayOf(0xAA000000.toInt(), 0))
         }
-        topBar.addView(Ui.iconBtn(this, "›", 26f, Color.WHITE) { finish() })
+        topBar.addView(Ui.iconBtn(this, R.drawable.ic_arrow_back, 24, Color.WHITE) { finish() })
         topBar.addView(View(this), Ui.lp(0, 1, 1f))
-        topBar.addView(Ui.iconBtn(this, "⋮", 22f, Color.WHITE) { showMenu(it) })
+        if (!external) topBar.addView(Ui.iconBtn(this, R.drawable.ic_more_vert, 24, Color.WHITE) { showMenu(it) })
         root.addView(topBar, FrameLayout.LayoutParams(-1, -2, Gravity.TOP))
 
         // כפתור הפעלה במרכז
-        playBtn = TextView(this).apply {
-            text = "▶"; textSize = 32f; setTextColor(Color.WHITE); gravity = Gravity.CENTER
+        playBtn = ImageView(this).apply {
+            setImageResource(R.drawable.ic_play_arrow); setColorFilter(Color.WHITE); scaleType = ImageView.ScaleType.CENTER_INSIDE
+            setPadding(Ui.dp(context, 20), Ui.dp(context, 20), Ui.dp(context, 20), Ui.dp(context, 20))
             background = Ui.round(0x73000000, 40, context); setOnClickListener { togglePlay() }
         }
         root.addView(playBtn, FrameLayout.LayoutParams(Ui.dp(this, 80), Ui.dp(this, 80), Gravity.CENTER))
+        spinner = android.widget.ProgressBar(this)
+        root.addView(spinner, FrameLayout.LayoutParams(Ui.dp(this, 48), Ui.dp(this, 48), Gravity.CENTER))
 
         // אינדיקציית דילוג
         skipLabel = TextView(this).apply {
@@ -131,16 +150,16 @@ class PlayerActivity : BaseActivity() {
         }
         val times = LinearLayout(this).apply { layoutDirection = View.LAYOUT_DIRECTION_LTR }
         tPos = Ui.text(this, "0:00", 12f, 0xFFDDDDDD.toInt()); tDur = Ui.text(this, "0:00", 12f, 0xFFDDDDDD.toInt())
-        muteBtn = Ui.iconBtn(this, "🔊", 14f, Color.WHITE) { toggleMute() }
+        muteBtn = Ui.iconBtn(this, R.drawable.ic_volume_up, 20, Color.WHITE) { toggleMute() }
         times.addView(tPos, Ui.lp(0, -2, 1f)); times.addView(muteBtn); times.addView(tDur)
         bottom.addView(seek, Ui.lp(-1, -2)); bottom.addView(times, Ui.lp(-1, -2))
 
         actions = LinearLayout(this).apply { gravity = Gravity.CENTER }
-        favBtn = Ui.iconBtn(this, "♡", 22f, Color.WHITE) { toggleFav() }
-        actions.addView(favBtn, Ui.lp(0, Ui.dp(this, 48), 1f))
-        actions.addView(Ui.iconBtn(this, "⇪", 22f, Color.WHITE) { cur?.let { Actions.share(this, listOf(it)) } }, Ui.lp(0, Ui.dp(this, 48), 1f))
-        actions.addView(Ui.iconBtn(this, "ⓘ", 22f, Color.WHITE) { showDetails() }, Ui.lp(0, Ui.dp(this, 48), 1f))
-        actions.addView(Ui.iconBtn(this, "🗑", 22f, Color.WHITE) { deleteCurrent() }, Ui.lp(0, Ui.dp(this, 48), 1f))
+        favBtn = Ui.iconBtn(this, R.drawable.ic_favorite_border, 24, Color.WHITE) { toggleFav() }
+        if (!external) actions.addView(favBtn, Ui.lp(0, Ui.dp(this, 48), 1f))
+        actions.addView(Ui.iconBtn(this, R.drawable.ic_share, 24, Color.WHITE) { cur?.let { Actions.share(this, listOf(it)) } }, Ui.lp(0, Ui.dp(this, 48), 1f))
+        actions.addView(Ui.iconBtn(this, R.drawable.ic_info_outline, 24, Color.WHITE) { showDetails() }, Ui.lp(0, Ui.dp(this, 48), 1f))
+        if (!external) actions.addView(Ui.iconBtn(this, R.drawable.ic_delete, 24, Color.WHITE) { deleteCurrent() }, Ui.lp(0, Ui.dp(this, 48), 1f))
         bottom.addView(actions, Ui.lp(-1, -2))
         root.addView(bottom, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM))
         setContentView(root)
@@ -162,29 +181,42 @@ class PlayerActivity : BaseActivity() {
         index = i
         val v = cur ?: return
         resetZoom()
-        player.setMediaItem(MediaItem.fromUri(v.uri))
-        player.prepare()
-        player.playWhenReady = Prefs.autoplay(this)
+        // אימות בכל פתיחה: הנגן לא מקבל את הקובץ לפני שהחתימה אומתה, גם אם הוא הופיע ברשימה
+        player.stop(); player.clearMediaItems()
+        verifying = true; spinner.visibility = View.VISIBLE; playBtn.visibility = View.GONE
+        val my = i
+        java.util.concurrent.Executors.newSingleThreadExecutor().execute {
+            val ok = try { val (hh, len) = Repo.fingerprint(this, v.uri); Repo.isCameraVideo(this, hh, len) } catch (_: Throwable) { false }
+            runOnUiThread {
+                if (isDestroyed || my != index) return@runOnUiThread
+                verifying = false; spinner.visibility = View.GONE
+                if (!ok) { toast("לא ניתן להציג את הקובץ"); finish(); return@runOnUiThread }
+                player.setMediaItem(MediaItem.fromUri(v.uri)); player.prepare()
+                player.playWhenReady = Prefs.autoplay(this)
+                updatePlayUi()
+            }
+        }
         tDur.text = Ui.duration(v.durMs); seek.max = v.durMs.toInt().coerceAtLeast(1); seek.progress = 0
-        favBtn.text = if (v.id in Store.get(this).favorites()) "♥" else "♡"
-        muteBtn.text = if (player.volume == 0f) "🔇" else "🔊"
+        favBtn.setImageResource(if (v.id in Store.get(this).favorites()) R.drawable.ic_favorite else R.drawable.ic_favorite_border)
+        muteBtn.setImageResource(if (player.volume == 0f) R.drawable.ic_volume_off else R.drawable.ic_volume_up)
         updatePlayUi(); showControls(true)
     }
 
     private fun updatePlayUi() {
         val ended = player.playbackState == Player.STATE_ENDED
-        playBtn.text = if (ended) "↻" else if (player.isPlaying) "❚❚" else "▶"
-        playBtn.visibility = if (controlsOn) View.VISIBLE else View.GONE
+        playBtn.setImageResource(if (ended) R.drawable.ic_replay else if (player.isPlaying) R.drawable.ic_pause else R.drawable.ic_play_arrow)
+        playBtn.visibility = if (controlsOn && !verifying) View.VISIBLE else View.GONE
     }
 
     private fun togglePlay() {
+        if (verifying) return
         if (player.playbackState == Player.STATE_ENDED) { player.seekTo(0); player.play() }
         else if (player.isPlaying) player.pause() else player.play()
     }
 
     private fun toggleMute() {
         player.volume = if (player.volume == 0f) 1f else 0f
-        muteBtn.text = if (player.volume == 0f) "🔇" else "🔊"
+        muteBtn.setImageResource(if (player.volume == 0f) R.drawable.ic_volume_off else R.drawable.ic_volume_up)
         if (Prefs.rememberVolume(this)) Prefs.setVolume(this, player.volume)
     }
 
@@ -192,7 +224,7 @@ class PlayerActivity : BaseActivity() {
         val v = cur ?: return
         val on = v.id !in Store.get(this).favorites()
         Store.get(this).setFavorite(listOf(v.id), on)
-        favBtn.text = if (on) "♥" else "♡"
+        favBtn.setImageResource(if (on) R.drawable.ic_favorite else R.drawable.ic_favorite_border)
     }
 
     private fun showControls(on: Boolean) {
@@ -234,6 +266,7 @@ class PlayerActivity : BaseActivity() {
     private fun resetZoom() { scale = 1f; tx = 0f; ty = 0f; if (::pv.isInitialized) applyZoom() }
 
     private fun skip(deltaMs: Long, back: Boolean) {
+        if (verifying) return
         val dur = if (player.duration > 0) player.duration else Long.MAX_VALUE
         player.seekTo((player.currentPosition + deltaMs).coerceIn(0, dur))
         skipLabel.text = if (back) "‹‹  30" else "30  ››"
@@ -268,25 +301,7 @@ class PlayerActivity : BaseActivity() {
             .setItems(speeds.map { "${it}x" }.toTypedArray()) { _, i -> player.setPlaybackSpeed(speeds[i]) }.show()
     }
 
-    private fun showDetails() {
-        val v = cur ?: return
-        val loc = Locale("he")
-        val dt = Date(v.taken)
-        val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(Ui.dp(context, 22), Ui.dp(context, 18), Ui.dp(context, 22), Ui.dp(context, 30)); setBackgroundColor(Ui.surface(context)) }
-        box.addView(Ui.text(this, "פרטים", 18f, Ui.fg(this), true).apply { setPadding(0, 0, 0, Ui.dp(context, 8)) })
-        fun row(glyph: String, main: String, sub: String) {
-            val r = LinearLayout(this).apply { setPadding(0, Ui.dp(context, 10), 0, Ui.dp(context, 10)) }
-            r.addView(Ui.text(this, glyph, 17f, Ui.muted(this)).apply { gravity = Gravity.CENTER; minWidth = Ui.dp(context, 34) })
-            val c = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-            c.addView(Ui.text(this, main, 14f).apply { textDirection = View.TEXT_DIRECTION_LTR; textAlignment = View.TEXT_ALIGNMENT_VIEW_START })
-            c.addView(Ui.text(this, sub, 12f, Ui.muted(this)).apply { textDirection = View.TEXT_DIRECTION_LTR; textAlignment = View.TEXT_ALIGNMENT_VIEW_START })
-            r.addView(c); box.addView(r)
-        }
-        row("🕒", SimpleDateFormat("d בMMMM yyyy, HH:mm", loc).format(dt), SimpleDateFormat("EEEE", loc).format(dt))
-        row("▶", v.name, "${Ui.duration(v.durMs)} · ${Ui.sizeText(v.size)} · ${v.w}×${v.h}")
-        row("📁", "Camera", v.path.trimEnd('/'))
-        BottomSheetDialog(this).apply { setContentView(box) }.show()
-    }
+    private fun showDetails() { cur?.let { Details.show(this, it) } }
 
     private fun deleteCurrent() {
         val v = cur ?: return
