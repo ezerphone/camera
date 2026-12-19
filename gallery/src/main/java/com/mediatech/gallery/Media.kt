@@ -39,7 +39,7 @@ object Repo {
         val app = ctx.applicationContext
         io.execute {
             val store = Store.get(app)
-            val v = load(app, store, false, onProgress)
+            val v = load(app, store, false, onProgress) { part -> if (!loaded && part.isNotEmpty()) { videos = part; main.post(done) } }
             val t = load(app, store, true, null)
             videos = v; trashed = t; loaded = true
             main.post(done)
@@ -56,26 +56,48 @@ object Repo {
         return ids.toList().mapNotNull { m[it] }
     }
 
-    private fun load(ctx: Context, store: Store, trashed: Boolean, progress: ((Int, Int) -> Unit)?): List<Video> {
+    private fun load(ctx: Context, store: Store, trashed: Boolean, progress: ((Int, Int) -> Unit)?,
+                      partial: ((List<Video>) -> Unit)? = null): List<Video> {
         val raw = query(ctx, trashed)
-        val out = ArrayList<Video>(raw.size)
         val now = System.currentTimeMillis() / 1000
+        val verdict = arrayOfNulls<Boolean>(raw.size)
+        val todo = ArrayList<Int>()
         raw.forEachIndexed { i, v ->
-            progress?.let { p -> main.post { p(i + 1, raw.size) } }
             val c = store.cache(v.id)
-            val ok = if (!v.isVideo) true
-            else if (c != null && c.size == v.size && c.mod == v.modified && (c.ok || now - v.modified > 600)) c.ok
-            else {
-                val r = try {
-                    val (h, len) = fingerprint(ctx, v.uri)
-                    isCameraVideo(ctx, h, len)
-                } catch (_: Throwable) { false }
-                store.putCache(v.id, v.size, v.modified, r)
-                r
-            }
-            if (ok) out.add(v)
+            if (!v.isVideo) verdict[i] = true
+            else if (c != null && c.size == v.size && c.mod == v.modified && (c.ok || now - v.modified > 600)) verdict[i] = c.ok
+            else todo.add(i)
         }
-        return out
+        // שלב 1: מה שכבר מאומת במטמון מוצג מיד
+        if (todo.isNotEmpty()) partial?.invoke(raw.filterIndexed { i, _ -> verdict[i] == true })
+        // שלב 2: חישוב במקביל לשאר
+        if (todo.isNotEmpty()) {
+            val pool = java.util.concurrent.Executors.newFixedThreadPool(3)
+            val doneCount = java.util.concurrent.atomic.AtomicInteger(0)
+            val futures = todo.map { i ->
+                pool.submit {
+                    val v = raw[i]
+                    val r = try {
+                        val (h, len) = fingerprint(ctx, v.uri)
+                        isCameraVideo(ctx, h, len)
+                    } catch (_: Throwable) { false }
+                    synchronized(store) { store.putCache(v.id, v.size, v.modified, r) }
+                    verdict[i] = r
+                    val d = doneCount.incrementAndGet()
+                    progress?.let { p -> main.post { p(d, todo.size) } }
+                }
+            }
+            futures.forEach { try { it.get() } catch (_: Throwable) {} }
+            pool.shutdown()
+        }
+        return raw.filterIndexed { i, _ -> verdict[i] == true }
+    }
+
+    /** האם הסרטון מאומת במטמון ולא השתנה מאז (גודל וזמן שינוי זהים). */
+    fun trustedByCache(ctx: Context, v: Video): Boolean {
+        if (v.id < 0 || !v.isVideo) return false
+        val c = Store.get(ctx).cache(v.id) ?: return false
+        return c.ok && c.size == v.size && c.mod == v.modified
     }
 
     private fun query(ctx: Context, trashed: Boolean): List<Video> =

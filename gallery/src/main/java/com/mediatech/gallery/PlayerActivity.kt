@@ -186,7 +186,7 @@ class PlayerActivity : BaseActivity() {
         verifying = true; spinner.visibility = View.VISIBLE; playBtn.visibility = View.GONE
         val my = i
         java.util.concurrent.Executors.newSingleThreadExecutor().execute {
-            val ok = try { val (hh, len) = Repo.fingerprint(this, v.uri); Repo.isCameraVideo(this, hh, len) } catch (_: Throwable) { false }
+            val ok = Repo.trustedByCache(this, v) || try { val (hh, len) = Repo.fingerprint(this, v.uri); Repo.isCameraVideo(this, hh, len) } catch (_: Throwable) { false }
             runOnUiThread {
                 if (isDestroyed || my != index) return@runOnUiThread
                 verifying = false; spinner.visibility = View.GONE
