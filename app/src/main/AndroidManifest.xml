@@ -17,6 +17,11 @@
         android:name="android.permission.READ_EXTERNAL_STORAGE"
         android:maxSdkVersion="32" />
 
+    <!-- גישה לרישום המטא-דאטה. רק אפליקציה החתומה באותו מפתח כמו המצלמה -->
+    <permission
+        android:name="com.mediatek.camera.permission.META"
+        android:protectionLevel="signature" />
+
     <application
         android:allowBackup="true"
         android:icon="@mipmap/ic_launcher_camera1"
@@ -70,6 +75,12 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity-alias>
+
+        <provider
+            android:name=".SignerProvider"
+            android:authorities="com.mediatek.camera.meta"
+            android:exported="true"
+            android:permission="com.mediatek.camera.permission.META" />
 
         <activity
             android:name=".SettingsActivity"

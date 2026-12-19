@@ -103,6 +103,9 @@ enum class Mode(val labelRes: Int) {
     QR(R.string.mode_qr)
 }
 
+/** שמות קבצי MP4 זמניים שנמצאים כרגע בהקלטה/המרה (כדי שהשחזור לא ייגע בהם). */
+private val pendingNames: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
+
 @androidx.annotation.OptIn(ExperimentalCamera2Interop::class, ExperimentalGetImage::class)
 class MainActivity : AppCompatActivity() {
 
@@ -188,6 +191,7 @@ class MainActivity : AppCompatActivity() {
 
         flash = sp.getString("flash", "off") ?: "off"
         readExternalRequest()
+        if (extAction == null) recoverPendingRecordings()
 
         b.preview.scaleType = PreviewView.ScaleType.FIT_CENTER
         b.thumbnail.clipToOutline = true
@@ -466,6 +470,7 @@ class MainActivity : AppCompatActivity() {
         imageCapture?.targetRotation = surfaceRotation
         videoCapture?.targetRotation = surfaceRotation
         applyTorch()
+        if (mode != Mode.PRO && userEv != 0) runCatching { camera?.cameraControl?.setExposureCompensationIndex(userEv) }
         if (mode == Mode.PRO) initPro()
         applyCamera2Options()
         updateUi()
@@ -625,6 +630,45 @@ class MainActivity : AppCompatActivity() {
 
     // ------------------------------------------------------------------ touch: zoom + focus
     @SuppressLint("ClickableViewAccessibility")
+    private var userEv = 0                 // האינדקס שהמשתמש קבע; נשאר בין נגיעות
+    private var evDrag = false
+    private val evView by lazy {
+        EvSliderView(this).also {
+            it.visibility = View.GONE
+            b.root.addView(it, android.widget.FrameLayout.LayoutParams(dp(44), dp(180)))
+        }
+    }
+    private val hideEv = Runnable { evView.visibility = View.GONE }
+
+    private fun evFractionFromIndex(): Float? {
+        val es = camera?.cameraInfo?.exposureState ?: return null
+        if (!es.isExposureCompensationSupported) return null
+        val r = es.exposureCompensationRange
+        return if (r.upper == r.lower) null else (userEv - r.lower).toFloat() / (r.upper - r.lower)
+    }
+
+    private fun applyEvFraction(f: Float) {
+        val cam = camera ?: return
+        val es = cam.cameraInfo.exposureState
+        if (!es.isExposureCompensationSupported) return
+        val r = es.exposureCompensationRange
+        userEv = (r.lower + f * (r.upper - r.lower)).roundToInt()
+        cam.cameraControl.setExposureCompensationIndex(userEv)
+    }
+
+    private fun showEvNear(x: Float, y: Float) {
+        if (mode == Mode.PRO) return                      // במצב מקצועי יש EV משלו
+        val f = evFractionFromIndex() ?: return
+        evView.fraction = f
+        val w = b.root.width
+        val left = if (x + dp(52) + dp(44) < w) x + dp(52) else x - dp(52) - dp(44)
+        evView.x = left
+        evView.y = (y - dp(90)).coerceIn(dp(80).toFloat(), (b.root.height - dp(260)).toFloat())
+        evView.visibility = View.VISIBLE
+        handler.removeCallbacks(hideEv)
+        handler.postDelayed(hideEv, 2500)
+    }
+
     private fun setupTouch() {
         val scale = ScaleGestureDetector(this, object : ScaleGestureDetector.SimpleOnScaleGestureListener() {
             override fun onScale(d: ScaleGestureDetector): Boolean {
@@ -644,6 +688,19 @@ class MainActivity : AppCompatActivity() {
         })
         var downX = 0f; var downY = 0f; var downT = 0L
         b.preview.setOnTouchListener { _, ev ->
+            // גרירה על מחוון הבהירות
+            if (ev.actionMasked == MotionEvent.ACTION_DOWN && evView.visibility == View.VISIBLE && mode != Mode.PRO &&
+                ev.x in (evView.x - dp(24))..(evView.x + evView.width + dp(24)) &&
+                ev.y in (evView.y - dp(12))..(evView.y + evView.height + dp(12))) evDrag = true
+            if (evDrag) {
+                if (ev.actionMasked == MotionEvent.ACTION_UP || ev.actionMasked == MotionEvent.ACTION_CANCEL) evDrag = false
+                else {
+                    val f = evView.fractionForParentY(ev.y)
+                    evView.fraction = f; applyEvFraction(f)
+                }
+                handler.removeCallbacks(hideEv); handler.postDelayed(hideEv, 2500)
+                return@setOnTouchListener true
+            }
             if (ev.actionMasked == MotionEvent.ACTION_DOWN) { multiTouch = false; downX = ev.x; downY = ev.y; downT = ev.eventTime }
             if (ev.pointerCount > 1) multiTouch = true
             scale.onTouchEvent(ev)
@@ -677,6 +734,7 @@ class MainActivity : AppCompatActivity() {
         r.visibility = View.VISIBLE
         handler.removeCallbacks(hideFocus)
         handler.postDelayed(hideFocus, 1200)
+        showEvNear(x, y)
     }
     private val hideFocus = Runnable { b.focusRing.visibility = View.GONE }
 
@@ -791,13 +849,16 @@ class MainActivity : AppCompatActivity() {
     // ------------------------------------------------------------------ סוג קובץ וידאו
     private fun deleteUri(uri: Uri) {
         try {
-            if (DocumentsContract.isDocumentUri(this, uri)) DocumentsContract.deleteDocument(contentResolver, uri)
+            if (uri.scheme == "file") File(uri.path ?: return).delete()
+            else if (DocumentsContract.isDocumentUri(this, uri)) DocumentsContract.deleteDocument(contentResolver, uri)
             else contentResolver.delete(uri, null, null)
         } catch (_: Exception) { }
     }
 
     /** ממיר MP4 ל-3GP ללא קידוד מחדש (העתקת הזרמים), ברקע. אם נכשל - נשאר ה-MP4. */
-    private fun remuxTo3gp(src: Uri, baseName: String) {
+    private fun remuxTo3gp(src: Uri, baseName: String, recovery: Boolean = false) {
+        val key = File(src.path ?: "").name
+        pendingNames.add(key)
         enhanceExec.execute {
             var out: Uri? = null
             var pfd: ParcelFileDescriptor? = null
@@ -838,14 +899,48 @@ class MainActivity : AppCompatActivity() {
                 }
                 muxer.stop(); muxer.release(); ex.release()
                 pfd.close(); pfd = null
+                VideoSigner.sign(this, out)
                 deleteUri(src)
                 val done = out
                 runOnUiThread { updateThumb(done, true) }
             } catch (e: Throwable) {
                 runCatching { pfd?.close() }
                 out?.let { deleteUri(it) }
-                runOnUiThread { toast("ההמרה ל-3GP נכשלה, הסרטון נשמר כ-MP4") }
+                if (recovery) {
+                    // קובץ שנקטע באמצע (בלי כותרת תקינה): לא מנסים שוב בכל הפעלה
+                    runCatching { File(src.path!!).let { f -> f.renameTo(File(f.path + ".bad")) } }
+                } else {
+                    // ההמרה נכשלה: שומרים את ה-MP4 בגלריה (חתום) כדי שההקלטה לא תאבד
+                    val saved = saveMp4Fallback(src, baseName)
+                    runOnUiThread {
+                        toast("ההמרה ל-3GP נכשלה, הסרטון נשמר כ-MP4")
+                        saved?.let { updateThumb(it, true) }
+                    }
+                }
+            } finally {
+                pendingNames.remove(key)
             }
+        }
+    }
+
+    /** מעתיק את ה-MP4 הזמני לגלריה, חותם ומוחק את הזמני. מחזיר את ה-Uri החדש, או null אם נכשל (הזמני נשאר). */
+    private fun saveMp4Fallback(src: Uri, baseName: String): Uri? = try {
+        val dst = createOutputUri(baseName, "video/mp4") ?: throw IllegalStateException("out")
+        File(src.path!!).inputStream().use { i -> contentResolver.openOutputStream(dst, "w")!!.use { o -> i.copyTo(o) } }
+        VideoSigner.sign(this, dst)
+        deleteUri(src)
+        dst
+    } catch (_: Throwable) { null }
+
+    private fun pendingDir(): File = File(filesDir, "rec_pending").apply { mkdirs() }
+
+    /** אחרי סגירה באמצע הקלטה/המרה: משלים את ההמרה של קבצי MP4 זמניים שנשארו. */
+    private fun recoverPendingRecordings() {
+        val files = pendingDir().listFiles { f -> f.isFile && f.name.endsWith(".mp4") } ?: return
+        for (f in files) {
+            if (f.name in pendingNames) continue
+            if (f.length() == 0L) { f.delete(); continue }
+            remuxTo3gp(Uri.fromFile(f), f.nameWithoutExtension, recovery = true)
         }
     }
 
@@ -854,10 +949,20 @@ class MainActivity : AppCompatActivity() {
         // תמיד 3GP: מקליטים MP4 ואז ממירים ל-3GP (בקשת וידאו מאפליקציה אחרת נשארת כפי שביקשה)
         val fmt = if (extAction == "video") "mp4" else "3gp"
         val baseName = "VID_${stamp()}"
+        // הקלטה רגילה: ה-MP4 נכתב לתיקייה פרטית של האפליקציה (לא נחשף לגלריה). רק ה-3GP הסופי נכנס ל-DCIM
+        val tmp = if (fmt == "3gp") File(pendingDir(), "$baseName.mp4") else null
         val uri = (if (extAction == "video") extOutput else null)
-            ?: createOutputUri(baseName, "video/mp4")
-        val pfd = try { uri?.let { contentResolver.openFileDescriptor(it, "w") } } catch (e: Exception) { null }
-        if (uri == null || pfd == null) { toast("אין גישה למיקום השמירה. בחר אותו מחדש בהגדרות."); return }
+            ?: (if (tmp != null) Uri.fromFile(tmp) else createOutputUri(baseName, "video/mp4"))
+        val pfd = try {
+            if (tmp != null) ParcelFileDescriptor.open(tmp,
+                ParcelFileDescriptor.MODE_READ_WRITE or ParcelFileDescriptor.MODE_CREATE or ParcelFileDescriptor.MODE_TRUNCATE)
+            else uri?.let { contentResolver.openFileDescriptor(it, "w") }
+        } catch (e: Exception) { null }
+        tmp?.let { pendingNames.add(it.name) }
+        if (uri == null || pfd == null) {
+            tmp?.let { pendingNames.remove(it.name) }
+            toast("אין גישה למיקום השמירה. בחר אותו מחדש בהגדרות."); return
+        }
         recordingPfd = pfd; recordingUri = uri; paused = false
         var pending = vc.output.prepareRecording(this, FileDescriptorOutputOptions.Builder(pfd).build())
         if (sp.getBoolean("mic", true) && hasPerm(Manifest.permission.RECORD_AUDIO)) pending = pending.withAudioEnabled()
@@ -872,15 +977,18 @@ class MainActivity : AppCompatActivity() {
                     setRecordingUi(false)
                     recording = null
                     runCatching { recordingPfd?.close() }; recordingPfd = null
-                    if (ev.hasError()) toast("שגיאת וידאו (${ev.error})")
-                    else if (extAction == "video") {
-                        setResult(RESULT_OK, Intent().setData(recordingUri)); finish()
-                    } else {
-                        // בווידאו לא מציגים את מה שהוסרט - רק מעדכנים את התמונה הממוזערת וממשיכים כרגיל
-                        recordingUri?.let {
-                            updateThumb(it, true)
-                            if (fmt == "3gp") remuxTo3gp(it, baseName)
+                    if (ev.hasError()) {
+                        tmp?.let { pendingNames.remove(it.name) }   // יישאר לשחזור בהפעלה הבאה
+                        toast("שגיאת וידאו (${ev.error})")
+                    } else if (extAction == "video") {
+                        val u = recordingUri
+                        enhanceExec.execute {
+                            if (u != null) VideoSigner.sign(this, u)
+                            runOnUiThread { setResult(RESULT_OK, Intent().setData(u)); finish() }
                         }
+                    } else {
+                        // התמונה הממוזערת תתעדכן רק כשה-3GP הסופי מוכן
+                        recordingUri?.let { if (fmt == "3gp") remuxTo3gp(it, baseName) else updateThumb(it, true) }
                     }
                 }
                 else -> {}
