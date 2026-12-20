@@ -38,6 +38,11 @@ class ViewerActivity : BaseActivity() {
     private var tx = 0f
     private var ty = 0f
     private val cur get() = list.getOrNull(index)
+    private lateinit var root: FrameLayout
+    private val bg = android.graphics.drawable.ColorDrawable(Color.BLACK)
+    private var startIndex = 0
+    private var entering = false
+    private var pending: Bitmap? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -58,9 +63,28 @@ class ViewerActivity : BaseActivity() {
             index = intent.getIntExtra("index", 0).coerceIn(0, (list.size - 1).coerceAtLeast(0))
         }
         if (list.isEmpty()) { finish(); return }
+        startIndex = index
 
-        val root = FrameLayout(this).apply { setBackgroundColor(Color.BLACK) }
+        root = FrameLayout(this).apply { background = bg }
         img = ImageView(this).apply { scaleType = ImageView.ScaleType.FIT_CENTER }
+        // מעבר "גדילה" מהרשת: התמונה הממוזערת מוצגת מיד, והמלאה מחליפה אותה אחרי האנימציה
+        val tn = intent.getStringExtra("tn")
+        if (tn != null && !external) {
+            img.transitionName = tn
+            cur?.let { v -> Thumbs.cached(v.id)?.let { img.setImageBitmap(it) } }
+            entering = true
+            postponeEnterTransition()
+            window.sharedElementEnterTransition?.addListener(object : android.transition.Transition.TransitionListener {
+                override fun onTransitionEnd(t: android.transition.Transition) { entering = false; pending?.let { img.setImageBitmap(it) }; pending = null }
+                override fun onTransitionCancel(t: android.transition.Transition) = onTransitionEnd(t)
+                override fun onTransitionStart(t: android.transition.Transition) {}
+                override fun onTransitionPause(t: android.transition.Transition) {}
+                override fun onTransitionResume(t: android.transition.Transition) {}
+            })
+            img.viewTreeObserver.addOnPreDrawListener(object : android.view.ViewTreeObserver.OnPreDrawListener {
+                override fun onPreDraw(): Boolean { img.viewTreeObserver.removeOnPreDrawListener(this); startPostponedEnterTransition(); return true }
+            })
+        }
         root.addView(img, FrameLayout.LayoutParams(-1, -1))
         touch = View(this)
         root.addView(touch, FrameLayout.LayoutParams(-1, -1))
@@ -70,9 +94,9 @@ class ViewerActivity : BaseActivity() {
             setPadding(Ui.dp(context, 8), Ui.dp(context, 24), Ui.dp(context, 8), Ui.dp(context, 8))
             background = GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, intArrayOf(0xAA000000.toInt(), 0))
         }
-        topBar.addView(Ui.iconBtn(this, R.drawable.ic_arrow_back, 24, Color.WHITE) { finish() })
+        topBar.addView(Ui.iconBtn(this, R.drawable.ic_arrow_back, 24, Color.WHITE) { close() })
         topBar.addView(View(this), Ui.lp(0, 1, 1f))
-        if (!external) topBar.addView(Ui.iconBtn(this, R.drawable.ic_more_vert, 24, Color.WHITE) { showMenu(it) })
+        topBar.addView(Ui.iconBtn(this, R.drawable.ic_more_vert, 24, Color.WHITE) { showMenu(it) })
         root.addView(topBar, FrameLayout.LayoutParams(-1, -2, Gravity.TOP))
 
         actions = LinearLayout(this).apply {
@@ -83,6 +107,7 @@ class ViewerActivity : BaseActivity() {
         favBtn = Ui.iconBtn(this, R.drawable.ic_favorite_border, 24, Color.WHITE) { toggleFav() }
         if (!external) actions.addView(favBtn, Ui.lp(0, Ui.dp(this, 48), 1f))
         actions.addView(Ui.iconBtn(this, R.drawable.ic_share, 24, Color.WHITE) { cur?.let { Actions.share(this, listOf(it)) } }, Ui.lp(0, Ui.dp(this, 48), 1f))
+        actions.addView(Ui.iconBtn(this, R.drawable.ic_document_scanner, 24, Color.WHITE) { cur?.let { Ocr.show(this, it.uri) } }, Ui.lp(0, Ui.dp(this, 48), 1f))
         actions.addView(Ui.iconBtn(this, R.drawable.ic_info_outline, 24, Color.WHITE) { cur?.let { Details.show(this, it) } }, Ui.lp(0, Ui.dp(this, 48), 1f))
         if (!external) actions.addView(Ui.iconBtn(this, R.drawable.ic_delete, 24, Color.WHITE) { deleteCurrent() }, Ui.lp(0, Ui.dp(this, 48), 1f))
         root.addView(actions, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM))
@@ -103,7 +128,10 @@ class ViewerActivity : BaseActivity() {
                     dec.setTargetSampleSize(s)
                 }
             } catch (_: Throwable) { null }
-            runOnUiThread { if (my == index && !isDestroyed) { if (bmp != null) img.setImageBitmap(bmp) else toast("לא ניתן להציג את התמונה") } }
+            runOnUiThread {
+                if (my != index || isDestroyed) return@runOnUiThread
+                when { bmp == null -> toast("לא ניתן להציג את התמונה"); entering -> pending = bmp; else -> img.setImageBitmap(bmp) }
+            }
         }
     }
 
@@ -127,8 +155,49 @@ class ViewerActivity : BaseActivity() {
                 return false
             }
         })
-        touch.setOnTouchListener { _, ev -> sg.onTouchEvent(ev); if (!sg.isInProgress) gd.onTouchEvent(ev); true }
+        // החלקה למטה סוגרת: התמונה זזה עם האצבע והרקע מתבהר
+        val slop = android.view.ViewConfiguration.get(this).scaledTouchSlop
+        var sx = 0f; var sy = 0f; var dismiss = false
+        touch.setOnTouchListener { _, ev ->
+            when (ev.actionMasked) {
+                MotionEvent.ACTION_DOWN -> { sx = ev.x; sy = ev.y; dismiss = false }
+                MotionEvent.ACTION_MOVE -> {
+                    val dx = ev.x - sx; val dy = ev.y - sy
+                    if (!dismiss && scale <= 1f && ev.pointerCount == 1 && dy > slop * 2 && dy > abs(dx) * 1.5f) { dismiss = true; if (controlsOn) toggleControls() }
+                    if (dismiss) { dragDismiss(dx, dy); return@setOnTouchListener true }
+                }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> if (dismiss) {
+                    dismiss = false
+                    if (ev.y - sy > Ui.dp(this, 110)) close() else settle()
+                    return@setOnTouchListener true
+                }
+            }
+            sg.onTouchEvent(ev); if (!sg.isInProgress) gd.onTouchEvent(ev); true
+        }
     }
+
+    private fun dragDismiss(dx: Float, dy: Float) {
+        val f = (dy / root.height.coerceAtLeast(1)).coerceIn(0f, 1f)
+        img.translationX = dx * 0.5f; img.translationY = dy.coerceAtLeast(0f)
+        img.scaleX = 1f - f * 0.35f; img.scaleY = img.scaleX
+        bg.alpha = (255 * (1f - (f * 1.8f).coerceAtMost(1f))).toInt()
+    }
+
+    private fun settle() {
+        img.animate().translationX(0f).translationY(0f).scaleX(1f).scaleY(1f).setDuration(200).start()
+        android.animation.ValueAnimator.ofInt(bg.alpha, 255).apply { duration = 200; addUpdateListener { bg.alpha = it.animatedValue as Int } }.start()
+    }
+
+    /** סגירה עם חזרה לתמונה הממוזערת שלה ברשת (אם היא מוצגת שם). */
+    private fun close() {
+        if (!external && intent.getStringExtra("tn") != null) {
+            img.transitionName = cur?.let { "media_${it.id}" }
+            supportFinishAfterTransition()
+        } else finish()
+    }
+
+    @Deprecated("back")
+    override fun onBackPressed() { close() }
 
     private fun apply() {
         val maxX = (scale - 1f) * img.width / 2f; val maxY = (scale - 1f) * img.height / 2f
@@ -152,17 +221,30 @@ class ViewerActivity : BaseActivity() {
 
     private fun showMenu(anchor: View) {
         PopupMenu(this, anchor, Gravity.START).apply {
-            menu.add(0, 1, 0, "שנה שם"); menu.add(0, 2, 1, "הוסף לאלבום"); menu.add(0, 3, 2, "פתח באפליקציה אחרת")
+            menu.add(0, 4, 0, "קבע כ…")
+            menu.add(0, 5, 1, "חילוץ טקסט")
+            if (!external) { menu.add(0, 1, 2, "שנה שם"); menu.add(0, 2, 3, "הוסף לאלבום") }
+            menu.add(0, 3, 4, "פתח באפליקציה אחרת")
             setOnMenuItemClickListener {
                 val v = cur
                 if (v != null) when (it.itemId) {
                     1 -> Actions.rename(this@ViewerActivity, v) { list = Repo.byIds(ids).filter { x -> !x.isVideo }; if (index >= list.size) index = list.size - 1 }
                     2 -> Actions.addToAlbum(this@ViewerActivity, listOf(v)) { toast("נוסף לאלבום") }
+                    4 -> setAs(v)
+                    5 -> Ocr.show(this@ViewerActivity, v.uri)
                     3 -> startActivity(Intent.createChooser(Intent(Intent.ACTION_VIEW).setDataAndType(v.uri, "image/*").addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION), null))
                 }
                 true
             }
         }.show()
+    }
+
+    /** "קבע כ…": טפט, תמונת איש קשר וכו' - האפליקציות שהמכשיר מציע. */
+    private fun setAs(v: Video) {
+        val i = Intent(Intent.ACTION_ATTACH_DATA).setDataAndType(v.uri, contentResolver.getType(v.uri) ?: "image/*")
+            .putExtra("mimeType", contentResolver.getType(v.uri) ?: "image/*")
+            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        try { startActivity(Intent.createChooser(i, "קבע כ…")) } catch (_: Throwable) { toast("אין אפליקציה מתאימה") }
     }
 
     private fun deleteCurrent() {

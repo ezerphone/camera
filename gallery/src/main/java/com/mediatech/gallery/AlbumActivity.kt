@@ -21,10 +21,10 @@ class AlbumActivity : BaseActivity() {
         super.onCreate(savedInstanceState)
         kind = intent.getStringExtra("kind") ?: "camera"
         name = intent.getStringExtra("name")
-        val title = when (kind) { "camera" -> "Camera"; "fav" -> "מועדפים"; else -> name ?: "" }
+        val title = when (kind) { "camera" -> "הכל"; "fav" -> "מועדפים"; "videos" -> "סרטונים"; "photos" -> "תמונות"; "folder" -> folderName(name ?: ""); else -> name ?: "" }
         page = VideoPage(this, title).apply {
             albumName = if (kind == "custom") name else null
-            grid.onOpen = { v, list -> openPlayer(this@AlbumActivity, v, list) }
+            grid.onOpen = { v, list, from -> openPlayer(this@AlbumActivity, v, list, from) }
             onDone = { reload() }
             onMenu = { anchor -> showMenu(anchor) }
             refreshTop()
@@ -56,6 +56,9 @@ class AlbumActivity : BaseActivity() {
         var list = when (kind) {
             "fav" -> store.favorites().let { f -> Repo.videos.filter { it.id in f } }
             "custom" -> store.albumIds(name ?: "").let { f -> Repo.videos.filter { it.id in f } }
+            "videos" -> Repo.videos.filter { it.isVideo }
+            "photos" -> Repo.videos.filter { !it.isVideo }
+            "folder" -> Repo.videos.filter { it.path.trimEnd('/') == name }
             else -> Repo.videos
         }
         val now = Calendar.getInstance()

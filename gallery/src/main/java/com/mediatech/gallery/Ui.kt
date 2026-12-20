@@ -122,6 +122,7 @@ object Thumbs {
     private val io = Executors.newFixedThreadPool(3)
 
     fun put(id: Long, b: Bitmap) = cache.put(id, b)
+    fun cached(id: Long): Bitmap? = cache.get(id)
 
     fun load(ctx: Context, v: Video, px: Int, into: ImageView) {
         into.tag = v.id

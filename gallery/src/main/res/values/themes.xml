@@ -5,6 +5,12 @@
         <item name="android:fontFamily">@font/heebo_family</item>
         <item name="fontFamily">@font/heebo_family</item>
         <item name="android:textViewStyle">@style/Widget.Gallery.Text</item>
+        <item name="android:windowActivityTransitions">true</item>
+    </style>
+    <!-- מציג תמונות: שקוף, כדי שבהחלקה למטה תיראה הגלריה מאחור -->
+    <style name="Theme.Gallery.Viewer">
+        <item name="android:windowIsTranslucent">true</item>
+        <item name="android:windowBackground">@android:color/transparent</item>
     </style>
     <style name="Widget.Gallery.Text" parent="android:Widget.Material.TextView">
         <item name="android:fontFamily">@font/heebo_family</item>

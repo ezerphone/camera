@@ -40,7 +40,7 @@
                 <data android:scheme="content" android:mimeType="video/*" />
             </intent-filter>
         </activity>
-        <activity android:name=".ViewerActivity" android:exported="true">
+        <activity android:name=".ViewerActivity" android:exported="true" android:theme="@style/Theme.Gallery.Viewer">
             <intent-filter>
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />

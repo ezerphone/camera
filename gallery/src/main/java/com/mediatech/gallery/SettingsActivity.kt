@@ -43,8 +43,9 @@ class SettingsActivity : BaseActivity() {
         row("ערכת נושא", listOf("לפי המערכת", "בהיר", "כהה")[Prefs.theme(this)], {
             AlertDialog.Builder(this).setItems(arrayOf("לפי המערכת", "בהיר", "כהה")) { _, i -> Prefs.setTheme(this, i); Ui.applyTheme(this); recreate() }.show()
         })
-        row("גודל תמונות ממוזערות", listOf("גדול", "בינוני", "קטן")[(Prefs.cols(this) - 3).coerceIn(0, 2)], {
-            AlertDialog.Builder(this).setItems(arrayOf("גדול", "בינוני", "קטן")) { _, i -> Prefs.setCols(this, 3 + i); build() }.show()
+        val sizes = arrayOf("גדול מאוד", "גדול", "בינוני", "קטן", "חודשים")
+        row("גודל תמונות ממוזערות", sizes[VideoGrid.LEVELS.indexOf(VideoGrid.levelCols(Prefs.cols(this))).coerceAtLeast(0)], {
+            AlertDialog.Builder(this).setItems(sizes) { _, i -> Prefs.setCols(this, VideoGrid.LEVELS[i]); build() }.show()
         })
         row("הצג משך על הסרטון", null, null, Prefs.showDuration(this) to { Prefs.setShowDuration(this, it) })
         section("נגן")

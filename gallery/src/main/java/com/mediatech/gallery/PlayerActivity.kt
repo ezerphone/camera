@@ -59,6 +59,9 @@ class PlayerActivity : BaseActivity() {
     private var scale = 1f
     private var tx = 0f
     private var ty = 0f
+    private lateinit var stage: FrameLayout
+    private lateinit var poster: ImageView
+    private val bg = android.graphics.drawable.ColorDrawable(Color.BLACK)
 
     private val tick = object : Runnable {
         override fun run() {
@@ -95,13 +98,27 @@ class PlayerActivity : BaseActivity() {
         player = ExoPlayer.Builder(this).build()
         if (Prefs.rememberVolume(this)) player.volume = Prefs.volume(this)
 
-        val root = FrameLayout(this).apply { setBackgroundColor(Color.BLACK) }
+        val root = FrameLayout(this).apply { background = bg }
+        stage = FrameLayout(this)
         pv = PlayerView(this).apply {
             useController = false; player = this@PlayerActivity.player
             resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
             setShutterBackgroundColor(Color.TRANSPARENT)
         }
-        root.addView(pv, FrameLayout.LayoutParams(-1, -1))
+        stage.addView(pv, FrameLayout.LayoutParams(-1, -1))
+        // תמונת פתיחה: רק לפריט מהגלריה (שכבר מוצג ברשת). סרטון מבחוץ לא מקבל שום תצוגה לפני אימות
+        poster = ImageView(this).apply { scaleType = ImageView.ScaleType.FIT_CENTER; visibility = View.GONE }
+        stage.addView(poster, FrameLayout.LayoutParams(-1, -1))
+        root.addView(stage, FrameLayout.LayoutParams(-1, -1))
+        val tn = intent.getStringExtra("tn")
+        if (tn != null && !external) {
+            poster.transitionName = tn
+            Thumbs.cached(list[index].id)?.let { poster.setImageBitmap(it); poster.visibility = View.VISIBLE }
+            postponeEnterTransition()
+            poster.viewTreeObserver.addOnPreDrawListener(object : android.view.ViewTreeObserver.OnPreDrawListener {
+                override fun onPreDraw(): Boolean { poster.viewTreeObserver.removeOnPreDrawListener(this); startPostponedEnterTransition(); return true }
+            })
+        }
         touch = View(this)
         root.addView(touch, FrameLayout.LayoutParams(-1, -1))
 
@@ -111,7 +128,7 @@ class PlayerActivity : BaseActivity() {
             setPadding(Ui.dp(context, 8), Ui.dp(context, 24), Ui.dp(context, 8), Ui.dp(context, 8))
             background = GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, intArrayOf(0xAA000000.toInt(), 0))
         }
-        topBar.addView(Ui.iconBtn(this, R.drawable.ic_arrow_back, 24, Color.WHITE) { finish() })
+        topBar.addView(Ui.iconBtn(this, R.drawable.ic_arrow_back, 24, Color.WHITE) { close() })
         topBar.addView(View(this), Ui.lp(0, 1, 1f))
         if (!external) topBar.addView(Ui.iconBtn(this, R.drawable.ic_more_vert, 24, Color.WHITE) { showMenu(it) })
         root.addView(topBar, FrameLayout.LayoutParams(-1, -2, Gravity.TOP))
@@ -166,6 +183,7 @@ class PlayerActivity : BaseActivity() {
 
         setupGestures()
         player.addListener(object : Player.Listener {
+            override fun onRenderedFirstFrame() { poster.visibility = View.GONE }
             override fun onIsPlayingChanged(isPlaying: Boolean) { updatePlayUi(); if (isPlaying) scheduleHide() else showControls(true) }
             override fun onPlaybackStateChanged(state: Int) {
                 if (state == Player.STATE_READY) { tDur.text = Ui.duration(player.duration); seek.max = player.duration.toInt() }
@@ -253,8 +271,54 @@ class PlayerActivity : BaseActivity() {
                 return true
             }
         })
-        touch.setOnTouchListener { _, ev -> sg.onTouchEvent(ev); if (!sg.isInProgress) gd.onTouchEvent(ev); true }
+        // החלקה למטה סוגרת את הנגן וחוזרת לגלריה
+        val slop = android.view.ViewConfiguration.get(this).scaledTouchSlop
+        var sx = 0f; var sy = 0f; var dismiss = false
+        touch.setOnTouchListener { _, ev ->
+            when (ev.actionMasked) {
+                MotionEvent.ACTION_DOWN -> { sx = ev.x; sy = ev.y; dismiss = false }
+                MotionEvent.ACTION_MOVE -> {
+                    val dx = ev.x - sx; val dy = ev.y - sy
+                    if (!dismiss && scale <= 1f && ev.pointerCount == 1 && dy > slop * 2 && dy > kotlin.math.abs(dx) * 1.5f) {
+                        dismiss = true; showControls(false); setTranslucent(true)
+                    }
+                    if (dismiss) {
+                        val f = (dy / stage.height.coerceAtLeast(1)).coerceIn(0f, 1f)
+                        stage.translationX = dx * 0.5f; stage.translationY = dy.coerceAtLeast(0f)
+                        stage.scaleX = 1f - f * 0.35f; stage.scaleY = stage.scaleX
+                        bg.alpha = (255 * (1f - (f * 1.8f).coerceAtMost(1f))).toInt()
+                        return@setOnTouchListener true
+                    }
+                }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> if (dismiss) {
+                    dismiss = false
+                    if (ev.y - sy > Ui.dp(this, 110)) close()
+                    else {
+                        stage.animate().translationX(0f).translationY(0f).scaleX(1f).scaleY(1f).setDuration(200).withEndAction { setTranslucent(false) }.start()
+                        android.animation.ValueAnimator.ofInt(bg.alpha, 255).apply { duration = 200; addUpdateListener { bg.alpha = it.animatedValue as Int } }.start()
+                        showControls(true)
+                    }
+                    return@setOnTouchListener true
+                }
+            }
+            sg.onTouchEvent(ev); if (!sg.isInProgress) gd.onTouchEvent(ev); true
+        }
     }
+
+    /** סגירה עם חזרה לתמונה הממוזערת ברשת. */
+    private fun close() {
+        val v = cur
+        if (!external && v != null && intent.getStringExtra("tn") != null) {
+            player.pause()
+            resetZoom()
+            Thumbs.cached(v.id)?.let { poster.setImageBitmap(it); poster.visibility = View.VISIBLE }
+            poster.transitionName = "media_${v.id}"
+            supportFinishAfterTransition()
+        } else finish()
+    }
+
+    @Deprecated("back")
+    override fun onBackPressed() { close() }
 
     private fun applyZoom() {
         val maxX = (scale - 1f) * pv.width / 2f; val maxY = (scale - 1f) * pv.height / 2f

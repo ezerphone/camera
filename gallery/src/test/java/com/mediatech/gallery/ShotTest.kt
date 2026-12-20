@@ -41,9 +41,10 @@ class ShotTest {
     private fun fake(): List<Video> {
         val now = System.currentTimeMillis()
         val day = 86_400_000L
-        return (0 until 18).map { i ->
+        return (0 until 90).map { i ->
             val isV = i % 3 != 2
-            Video(100L + i, "VID_2026121${i % 10}_214502.3gp", now - (i / 3) * day - i * 3_600_000L, if (isV) (7_000L + i * 17_000L) else 0L, 38_400_000L, 1920, 1080, "DCIM/Camera/", 0, 0, isV)
+            val path = if (i % 7 == 5) "Pictures/Screenshots/" else if (i % 11 == 4) "Pictures/WhatsApp/" else "DCIM/Camera/"
+            Video(100L + i, "VID_2026121${i % 10}_214502.3gp", now - (i / 3) * day * (1 + i / 30) - i * 3_600_000L, if (isV) (7_000L + i * 17_000L) else 0L, 38_400_000L, 1920, 1080, path, 0, 0, isV)
         }.also { l -> l.forEach { Thumbs.put(it.id, scene(it.id.toInt())) } }
     }
 
@@ -75,10 +76,17 @@ class ShotTest {
         tab.invoke(main, 2, false); shadowOf(android.os.Looper.getMainLooper()).idle(); shot(main, "04_search")
         tab.invoke(main, 0, false)
         val grid = MainActivity::class.java.getDeclaredField("videosPage").apply { isAccessible = true }.get(main) as VideoPage
-        grid.grid.startSelecting(); grid.grid.selected.addAll(listOf(100L, 101L)); grid.grid.startSelecting()
+        grid.grid.startSelecting(); grid.grid.selected.addAll(listOf(100L, 101L, 102L, 104L)); grid.grid.startSelecting()
         shadowOf(android.os.Looper.getMainLooper()).idle(); shot(main, "07_select")
+        grid.grid.clearSelection()
+        grid.grid.scrollBy(0, 2600); shadowOf(android.os.Looper.getMainLooper()).idle(); shot(main, "13_fastscroll")
+        for ((c, n) in listOf(5 to "14_cols5", 7 to "15_months", 2 to "16_cols2")) {
+            Prefs.setCols(app, c); grid.grid.reloadColumns(); grid.grid.scrollToPosition(0)
+            shadowOf(android.os.Looper.getMainLooper()).idle(); shot(main, n)
+        }
+        Prefs.setCols(app, 3); grid.grid.reloadColumns()
         val photo = vids.first { !it.isVideo }
-        val vw = Robolectric.buildActivity(ViewerActivity::class.java, Intent(app, ViewerActivity::class.java).putExtra("ids", longArrayOf(photo.id)).putExtra("index", 0)).setup().get()
+        val vw = Robolectric.buildActivity(ViewerActivity::class.java, Intent(app, ViewerActivity::class.java).putExtra("ids", longArrayOf(photo.id)).putExtra("index", 0).putExtra("tn", "media_${photo.id}")).setup().get()
         shadowOf(android.os.Looper.getMainLooper()).idle(); shot(vw, "05_photo")
         Repo.videos = emptyList()
         val empty = Robolectric.buildActivity(MainActivity::class.java).setup().get()

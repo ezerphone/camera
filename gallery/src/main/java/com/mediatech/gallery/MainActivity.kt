@@ -20,11 +20,17 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.ContextCompat
 import java.util.Calendar
 
-fun openPlayer(ctx: Context, v: Video, list: List<Video>) {
+fun openPlayer(ctx: Context, v: Video, list: List<Video>, from: View? = null) {
     val same = list.filter { it.isVideo == v.isVideo }
-    ctx.startActivity(Intent(ctx, if (v.isVideo) PlayerActivity::class.java else ViewerActivity::class.java)
+    val i = Intent(ctx, if (v.isVideo) PlayerActivity::class.java else ViewerActivity::class.java)
         .putExtra("ids", same.map { it.id }.toLongArray())
-        .putExtra("index", same.indexOfFirst { it.id == v.id }.coerceAtLeast(0)))
+        .putExtra("index", same.indexOfFirst { it.id == v.id }.coerceAtLeast(0))
+    val act = ctx as? android.app.Activity
+    if (from != null && act != null && from.isAttachedToWindow && from.transitionName != null) {
+        // מעבר "גדילה" מהתמונה הממוזערת למסך מלא
+        ctx.startActivity(i.putExtra("tn", from.transitionName),
+            android.app.ActivityOptions.makeSceneTransitionAnimation(act, from, from.transitionName).toBundle())
+    } else ctx.startActivity(i)
 }
 
 class MainActivity : BaseActivity() {
@@ -60,7 +66,7 @@ class MainActivity : BaseActivity() {
                     setOnClickListener { selectTab(2, true) }
                 }, Ui.lp(0, Ui.dp(this@MainActivity, 42), 1f).apply { marginStart = Ui.dp(this@MainActivity, 6) })
             }
-            grid.onOpen = { v, list -> openPlayer(this@MainActivity, v, list) }
+            grid.onOpen = { v, list, from -> openPlayer(this@MainActivity, v, list, from) }
             onDone = { reloadQuiet() }
             refreshTop()
         }
@@ -176,9 +182,9 @@ class MainActivity : BaseActivity() {
     }
 }
 
-/** לשונית אלבומים: Camera (כל הסרטונים), מועדפים, ואלבומים שנוצרו בגלריה. */
+/** לשונית אלבומים: קיצורים (מועדפים, סרטונים, סל מחזור), תיקיות במכשיר, ואלבומים שנוצרו בגלריה. */
 class AlbumsView(private val a: BaseActivity) : LinearLayout(a) {
-    private val grid = GridLayout(a).apply { columnCount = 2; setPadding(Ui.dp(a, 12), Ui.dp(a, 8), Ui.dp(a, 12), Ui.dp(a, 12)) }
+    private val body = LinearLayout(a).apply { orientation = VERTICAL; setPadding(0, 0, 0, Ui.dp(a, 16)) }
 
     init {
         orientation = VERTICAL
@@ -187,36 +193,81 @@ class AlbumsView(private val a: BaseActivity) : LinearLayout(a) {
         top.addView(Ui.text(a, "אלבומים", 22f, Ui.fg(a), true), Ui.lp(0, -2, 1f))
         top.addView(Ui.iconBtn(a, R.drawable.ic_add) { Actions.promptName(a, "אלבום חדש") { n -> Store.get(a).createAlbum(n); refresh() } })
         addView(top, Ui.lp(-1, -2))
-        addView(ScrollView(a).apply { addView(grid) }, Ui.lp(-1, 0, 1f))
+        addView(ScrollView(a).apply { addView(body) }, Ui.lp(-1, 0, 1f))
     }
+
+    private fun open(kind: String, name: String?) =
+        a.startActivity(Intent(a, AlbumActivity::class.java).putExtra("kind", kind).putExtra("name", name))
+
+    private fun shortcut(label: String, icon: Int, click: () -> Unit) = LinearLayout(a).apply {
+        gravity = Gravity.CENTER_VERTICAL
+        setPadding(Ui.dp(a, 14), 0, Ui.dp(a, 10), 0)
+        background = Ui.round(Ui.chip(a), 16, a)
+        addView(Ui.icon(a, icon, 22, Ui.accent))
+        addView(Ui.text(a, label, 14f, Ui.fg(a)).apply { setPaddingRelative(Ui.dp(a, 10), 0, 0, 0); maxLines = 1 })
+        setOnClickListener { click() }
+    }
+
+    private fun section(title: String) = body.addView(Ui.text(a, title, 16f, Ui.fg(a), true).apply {
+        setPadding(Ui.dp(a, 18), Ui.dp(a, 18), Ui.dp(a, 18), Ui.dp(a, 4)) })
 
     fun refresh() {
-        grid.removeAllViews()
+        body.removeAllViews()
         val store = Store.get(a)
-        val fav = store.favorites()
         val vids = Repo.videos
-        add("Camera", vids, "camera", null)
-        add("מועדפים", vids.filter { it.id in fav }, "fav", null)
-        for (n in store.albums()) { val ids = store.albumIds(n); add(n, vids.filter { it.id in ids }, "custom", n) }
+        // קיצורים קבועים, כמו בגוגל תמונות
+        val row1 = LinearLayout(a).apply { setPadding(Ui.dp(a, 12), Ui.dp(a, 8), Ui.dp(a, 12), 0) }
+        val row2 = LinearLayout(a).apply { setPadding(Ui.dp(a, 12), Ui.dp(a, 8), Ui.dp(a, 12), 0) }
+        fun lpS() = LinearLayout.LayoutParams(0, Ui.dp(a, 52), 1f).apply { marginStart = Ui.dp(a, 4); marginEnd = Ui.dp(a, 4) }
+        row1.addView(shortcut("מועדפים", R.drawable.ic_favorite_border) { open("fav", null) }, lpS())
+        row1.addView(shortcut("סרטונים", R.drawable.ic_videocam) { open("videos", null) }, lpS())
+        row2.addView(shortcut("תמונות", R.drawable.ic_photo_library) { open("photos", null) }, lpS())
+        row2.addView(shortcut("סל המחזור", R.drawable.ic_delete) { a.startActivity(Intent(a, TrashActivity::class.java)) }, lpS())
+        body.addView(row1); body.addView(row2)
+
+        // תיקיות במכשיר
+        val folders = vids.groupBy { it.path.trimEnd('/') }.filterKeys { it.isNotEmpty() }
+            .toList().sortedWith(compareBy<Pair<String, List<Video>>> { if (it.first.endsWith("Camera")) 0 else 1 }.thenByDescending { it.second.size })
+        if (folders.isNotEmpty()) {
+            section("במכשיר")
+            grid(folders.map { (path, list) -> Triple(folderName(path), list) { open("folder", path) } }, null)
+        }
+        val mine = store.albums()
+        section("האלבומים שלי")
+        if (mine.isEmpty()) body.addView(Ui.text(a, "אין עדיין אלבומים. לחץ על + כדי ליצור.", 14f, Ui.muted(a)).apply { setPadding(Ui.dp(a, 18), Ui.dp(a, 6), Ui.dp(a, 18), 0) })
+        else grid(mine.map { n -> val ids = store.albumIds(n); Triple(n, vids.filter { it.id in ids }) { open("custom", n) } }, mine)
     }
 
-    private fun add(title: String, list: List<Video>, kind: String, name: String?) {
+    private fun grid(items: List<Triple<String, List<Video>, () -> Unit>>, custom: List<String>?) {
+        val g = GridLayout(a).apply { columnCount = 2; setPadding(Ui.dp(a, 12), Ui.dp(a, 4), Ui.dp(a, 12), 0) }
         val w = (resources.displayMetrics.widthPixels - Ui.dp(a, 24)) / 2
-        val tile = LinearLayout(a).apply { orientation = VERTICAL; setPadding(Ui.dp(a, 6), Ui.dp(a, 6), Ui.dp(a, 6), Ui.dp(a, 10)) }
-        val img = ImageView(a).apply { scaleType = ImageView.ScaleType.CENTER_CROP; background = Ui.round(Ui.chip(a), 14, a); clipToOutline = true }
-        list.firstOrNull()?.let { Thumbs.load(a, it, 400, img) }
-        tile.addView(img, Ui.lp(w - Ui.dp(a, 12), w - Ui.dp(a, 12)))
-        tile.addView(Ui.text(a, title, 14f, Ui.fg(a), true).apply { setPadding(0, Ui.dp(a, 6), 0, 0) })
-        tile.addView(Ui.text(a, "${list.size} פריטים", 12f, Ui.muted(a)))
-        tile.setOnClickListener { a.startActivity(Intent(a, AlbumActivity::class.java).putExtra("kind", kind).putExtra("name", name)) }
-        if (kind == "custom") tile.setOnLongClickListener {
-            androidx.appcompat.app.AlertDialog.Builder(a).setTitle(title).setItems(arrayOf("שנה שם", "מחק אלבום")) { _, i ->
-                if (i == 0) Actions.promptName(a, "שנה שם אלבום", title) { n -> Store.get(a).renameAlbum(title, n); refresh() }
-                else { Store.get(a).deleteAlbum(title); refresh() }
-            }.show(); true
+        for ((title, list, click) in items) {
+            val tile = LinearLayout(a).apply { orientation = VERTICAL; setPadding(Ui.dp(a, 6), Ui.dp(a, 6), Ui.dp(a, 6), Ui.dp(a, 10)) }
+            val img = com.google.android.material.imageview.ShapeableImageView(a).apply {
+                scaleType = ImageView.ScaleType.CENTER_CROP
+                shapeAppearanceModel = com.google.android.material.shape.ShapeAppearanceModel.builder().setAllCornerSizes(Ui.dp(a, 14).toFloat()).build()
+                setBackgroundColor(Ui.chip(a))
+            }
+            list.firstOrNull()?.let { Thumbs.load(a, it, 400, img) }
+            tile.addView(img, Ui.lp(w - Ui.dp(a, 12), w - Ui.dp(a, 12)))
+            tile.addView(Ui.text(a, title, 14f, Ui.fg(a), true).apply { setPadding(0, Ui.dp(a, 6), 0, 0); maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END })
+            tile.addView(Ui.text(a, "${list.size} פריטים", 12f, Ui.muted(a)))
+            tile.setOnClickListener { click() }
+            if (custom != null) tile.setOnLongClickListener {
+                androidx.appcompat.app.AlertDialog.Builder(a).setTitle(title).setItems(arrayOf("שנה שם", "מחק אלבום")) { _, i ->
+                    if (i == 0) Actions.promptName(a, "שנה שם אלבום", title) { n -> Store.get(a).renameAlbum(title, n); refresh() }
+                    else { Store.get(a).deleteAlbum(title); refresh() }
+                }.show(); true
+            }
+            g.addView(tile, GridLayout.LayoutParams().apply { width = w; height = GridLayout.LayoutParams.WRAP_CONTENT })
         }
-        grid.addView(tile, GridLayout.LayoutParams().apply { width = w; height = GridLayout.LayoutParams.WRAP_CONTENT })
+        body.addView(g)
     }
+}
+
+fun folderName(path: String): String {
+    val last = path.trimEnd('/').substringAfterLast('/')
+    return when (last.lowercase()) { "camera" -> "מצלמה"; "screenshots" -> "צילומי מסך"; "download" -> "הורדות"; "pictures" -> "תמונות"; else -> last }
 }
 
 /** לשונית חיפוש: לפי שם, תאריך ומשך. */
@@ -245,7 +296,7 @@ class SearchView(private val a: BaseActivity) : LinearLayout(a) {
         top.addView(input, Ui.lp(-1, Ui.dp(a, 42)))
         addView(top, Ui.lp(-1, -2))
         addView(filters, Ui.lp(-1, -2))
-        grid.onOpen = { v, list -> Store.get(a).addRecent(input.text.toString()); openPlayer(a, v, list) }
+        grid.onOpen = { v, list, from -> Store.get(a).addRecent(input.text.toString()); openPlayer(a, v, list, from) }
         addView(grid, Ui.lp(-1, 0, 1f))
     }
 

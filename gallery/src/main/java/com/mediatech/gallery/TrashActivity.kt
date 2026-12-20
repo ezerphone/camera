@@ -31,7 +31,7 @@ class TrashActivity : BaseActivity() {
                 background = Ui.round(Ui.chip(context), 12, context)
                 setPadding(Ui.dp(context, 12), Ui.dp(context, 10), Ui.dp(context, 12), Ui.dp(context, 10))
             })
-            grid.onOpen = { v, _ -> toast("שחזר את הסרטון כדי לצפות בו") }
+            grid.onOpen = { v, _, _ -> toast("שחזר את הסרטון כדי לצפות בו") }
             refreshTop()
         }
         setContentView(page)

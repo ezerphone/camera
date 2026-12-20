@@ -26,7 +26,7 @@ class VideoPage(private val a: BaseActivity, private val title: String, private 
         orientation = VERTICAL
         setBackgroundColor(Ui.bg(a))
         addView(top, Ui.lp(-1, -2))
-        addView(grid, Ui.lp(-1, 0, 1f))
+        addView(FastScrollFrame(a, grid), Ui.lp(-1, 0, 1f))
         addView(selBar, Ui.lp(-1, Ui.dp(a, 64)))
         grid.onSelection = { n -> updateBars(n) }
         updateBars(0)
