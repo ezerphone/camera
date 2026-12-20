@@ -1,0 +1,22 @@
+<resources>
+    <style name="Theme.Gallery" parent="Theme.Material3.DayNight.NoActionBar">
+        <item name="android:windowBackground">@android:color/transparent</item>
+        <item name="colorPrimary">#1A56DB</item>
+        <item name="android:fontFamily">@font/heebo_family</item>
+        <item name="fontFamily">@font/heebo_family</item>
+        <item name="android:textViewStyle">@style/Widget.Gallery.Text</item>
+        <item name="android:windowActivityTransitions">true</item>
+        <item name="android:statusBarColor">#FF121316</item>
+        <item name="android:navigationBarColor">#FF121316</item>
+        <item name="android:windowLightStatusBar">false</item>
+        <item name="android:windowLightNavigationBar">false</item>
+    </style>
+    <!-- מציג תמונות: שקוף, כדי שבהחלקה למטה תיראה הגלריה מאחור -->
+    <style name="Theme.Gallery.Viewer">
+        <item name="android:windowIsTranslucent">true</item>
+        <item name="android:windowBackground">@android:color/transparent</item>
+    </style>
+    <style name="Widget.Gallery.Text" parent="android:Widget.Material.TextView">
+        <item name="android:fontFamily">@font/heebo_family</item>
+    </style>
+</resources>

@@ -6,6 +6,10 @@
         <item name="fontFamily">@font/heebo_family</item>
         <item name="android:textViewStyle">@style/Widget.Gallery.Text</item>
         <item name="android:windowActivityTransitions">true</item>
+        <item name="android:statusBarColor">#FFFFFFFF</item>
+        <item name="android:navigationBarColor">#FFFFFFFF</item>
+        <item name="android:windowLightStatusBar">true</item>
+        <item name="android:windowLightNavigationBar">true</item>
     </style>
     <!-- מציג תמונות: שקוף, כדי שבהחלקה למטה תיראה הגלריה מאחור -->
     <style name="Theme.Gallery.Viewer">

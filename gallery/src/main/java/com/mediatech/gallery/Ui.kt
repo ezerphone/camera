@@ -154,6 +154,42 @@ open class BaseActivity : AppCompatActivity() {
         systemBars(Ui.bg(this), !Ui.night(this))
     }
 
+    override fun onPostCreate(savedInstanceState: android.os.Bundle?) {
+        super.onPostCreate(savedInstanceState)
+        // בחלק מהמכשירים צבע האייקונים בפס העליון נקבע רק אחרי שהמסך נבנה
+        if (!edge) systemBars(Ui.bg(this), !Ui.night(this))
+    }
+
+    private var edge = false
+
+    /** תוכן עד קצה המסך, מתחת לפסי המערכת השקופים; הסרגלים מקבלים ריווח בגובה הפסים. */
+    fun edgeToEdge(root: View, top: View, bottom: View) {
+        edge = true
+        androidx.core.view.WindowCompat.setDecorFitsSystemWindows(window, false)
+        window.statusBarColor = android.graphics.Color.TRANSPARENT
+        window.navigationBarColor = android.graphics.Color.TRANSPARENT
+        window.isNavigationBarContrastEnforced = false
+        window.isStatusBarContrastEnforced = false
+        val t0 = top.paddingTop; val b0 = bottom.paddingBottom
+        androidx.core.view.ViewCompat.setOnApplyWindowInsetsListener(root) { _, ins ->
+            val s = ins.getInsetsIgnoringVisibility(androidx.core.view.WindowInsetsCompat.Type.systemBars())
+            top.setPadding(top.paddingLeft, t0 + s.top, top.paddingRight, top.paddingBottom)
+            bottom.setPadding(bottom.paddingLeft, bottom.paddingTop, bottom.paddingRight, b0 + s.bottom)
+            ins
+        }
+    }
+
+    /** מסתיר/מציג את פסי המערכת (החלקה מהקצה מחזירה אותם זמנית). */
+    fun immersive(hide: Boolean) {
+        val c = androidx.core.view.WindowCompat.getInsetsController(window, window.decorView)
+        c.systemBarsBehavior = androidx.core.view.WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+        if (hide) c.hide(androidx.core.view.WindowInsetsCompat.Type.systemBars()) else c.show(androidx.core.view.WindowInsetsCompat.Type.systemBars())
+    }
+
+    fun barIcons(dark: Boolean) = androidx.core.view.WindowCompat.getInsetsController(window, window.decorView).run {
+        isAppearanceLightStatusBars = dark; isAppearanceLightNavigationBars = dark
+    }
+
     /** צבע פסי המערכת (שעון למעלה, ניווט למטה), כמו בגוגל תמונות: בצבע הרקע של המסך. */
     fun systemBars(color: Int, lightIcons: Boolean) {
         window.statusBarColor = color

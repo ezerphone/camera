@@ -52,10 +52,77 @@ object Ocr {
         return out
     }
 
-    /** מסנן שורות "רעש" שנוצרות מאייקונים: שורה עם פחות משתי אותיות/ספרות. */
-    private fun clean(t: String) = t.lines().map { it.trim() }
-        .filter { l -> l.count { it.isLetterOrDigit() } >= 2 }
-        .joinToString("\n")
+    private class Word(val t: String, val c: Float, val r: android.graphics.Rect)
+
+    /** מילים לפי שורות, עם רמת הביטחון והמיקום של כל מילה. */
+    private fun lines(api: TessBaseAPI): List<List<Word>> {
+        val out = ArrayList<List<Word>>()
+        var cur = ArrayList<Word>()
+        val it = api.resultIterator ?: return out
+        val W = TessBaseAPI.PageIteratorLevel.RIL_WORD
+        it.begin()
+        do {
+            val t = it.getUTF8Text(W)?.trim(' ', '\u200e', '\u200f')
+            if (!t.isNullOrEmpty()) cur.add(Word(t, it.confidence(W), it.getBoundingRect(W)))
+            if (it.isAtFinalElement(TessBaseAPI.PageIteratorLevel.RIL_TEXTLINE, W)) { if (cur.isNotEmpty()) out.add(cur); cur = ArrayList() }
+        } while (it.next(W))
+        if (cur.isNotEmpty()) out.add(cur)
+        it.delete()
+        return out
+    }
+
+    private fun heb(s: String) = s.any { it in '\u0590'..'\u05FF' }
+    private fun latin(s: String) = s.any { it in 'a'..'z' || it in 'A'..'Z' }
+    private fun alnum(s: String) = s.count { it.isLetterOrDigit() }
+    private fun hashStar(s: String) = '#' in s || '*' in s
+    private const val PUNCT = "-–—/,.:;!?()\"'"
+
+    private fun overlap(a: android.graphics.Rect, b: android.graphics.Rect): Float {
+        val i = android.graphics.Rect()
+        if (!i.setIntersect(a, b)) return 0f
+        val ia = i.width().toFloat() * i.height()
+        return ia / (a.width() * a.height() + b.width() * b.height() - ia)
+    }
+
+    /**
+     * ניקוי התוצאה:
+     * - אייקונים (חצים, +, נקודות, צורות) נזרקים; סולמית וכוכבית נשמרות תמיד.
+     * - מילה באותיות לועזיות עם ביטחון נמוך (למשל "יוצאת" שזוהתה כ-NANI) מזוהה מחדש בעברית בלבד באותו מקום.
+     */
+    private fun build(bmp: Bitmap, dir: String, main: List<List<Word>>): String {
+        var hebOnly: List<Word>? = null
+        fun hebAt(r: android.graphics.Rect): String? {
+            val ws = hebOnly ?: run {
+                val api = TessBaseAPI()
+                try { if (api.init(dir, "heb")) { api.setImage(bmp); api.getUTF8Text(); lines(api).flatten() } else emptyList() }
+                finally { api.recycle() }
+            }.also { hebOnly = it }
+            val m = ws.maxByOrNull { overlap(it.r, r) } ?: return null
+            return if (overlap(m.r, r) > 0.4f && heb(m.t) && m.c >= 60f) m.t else null
+        }
+        val sb = StringBuilder()
+        for (line in main) {
+            val lineHeb = line.any { heb(it.t) }
+            val kept = ArrayList<String>()
+            for (w in line) {
+                val t = w.t
+                when {
+                    hashStar(t) -> kept.add(t)
+                    alnum(t) == 0 -> if (t.all { it in PUNCT } && w.c >= 60f) kept.add(t)
+                    w.c < 45f -> {}
+                    latin(t) && !heb(t) && t.none { it.isDigit() } && (w.c < 80f || (lineHeb && w.c < 88f) || t.length <= 1) ->
+                        hebAt(w.r)?.let { kept.add(it) }
+                    else -> kept.add(t)
+                }
+            }
+            // סימן בודד בקצה השורה הוא כמעט תמיד אייקון
+            while (kept.isNotEmpty() && alnum(kept.first()) == 0 && !hashStar(kept.first())) kept.removeAt(0)
+            while (kept.isNotEmpty() && alnum(kept.last()) == 0 && !hashStar(kept.last())) kept.removeAt(kept.size - 1)
+            val l = kept.joinToString(" ")
+            if (alnum(l) >= 2 || hashStar(l)) { if (sb.isNotEmpty()) sb.append('\n'); sb.append(l) }
+        }
+        return sb.toString()
+    }
 
     fun extract(ctx: Context, uri: Uri): String {
         val src: Bitmap = ImageDecoder.decodeBitmap(ImageDecoder.createSource(ctx.contentResolver, uri)) { dec, info, _ ->
@@ -63,13 +130,18 @@ object Ocr {
             dec.setTargetSampleSize(max(1, max(info.size.width, info.size.height) / 2600))
         }
         val bmp = prepare(src).also { src.recycle() }
-        val api = TessBaseAPI()
+        val dir = dataDir(ctx).absolutePath
         try {
-            if (!api.init(dataDir(ctx).absolutePath, "heb+eng")) throw IllegalStateException("init")
-            api.pageSegMode = TessBaseAPI.PageSegMode.PSM_AUTO
-            api.setImage(bmp)
-            return clean(api.getUTF8Text().orEmpty())
-        } finally { api.recycle(); bmp.recycle() }
+            val api = TessBaseAPI()
+            val main = try {
+                if (!api.init(dir, "heb+eng")) throw IllegalStateException("init")
+                api.pageSegMode = TessBaseAPI.PageSegMode.PSM_AUTO
+                api.setImage(bmp)
+                api.getUTF8Text()
+                lines(api)
+            } finally { api.recycle() }
+            return build(bmp, dir, main)
+        } finally { bmp.recycle() }
     }
 
     fun show(a: BaseActivity, uri: Uri) {

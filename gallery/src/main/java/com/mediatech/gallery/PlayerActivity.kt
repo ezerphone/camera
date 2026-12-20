@@ -76,7 +76,6 @@ class PlayerActivity : BaseActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        systemBars(Color.BLACK, false)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         ids = intent.getLongArrayExtra("ids") ?: LongArray(0)
         index = intent.getIntExtra("index", 0)
@@ -126,7 +125,7 @@ class PlayerActivity : BaseActivity() {
         // סרגל עליון
         topBar = LinearLayout(this).apply {
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(Ui.dp(context, 8), Ui.dp(context, 24), Ui.dp(context, 8), Ui.dp(context, 8))
+            setPadding(Ui.dp(context, 8), Ui.dp(context, 4), Ui.dp(context, 8), Ui.dp(context, 8))
             background = GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, intArrayOf(0xAA000000.toInt(), 0))
         }
         topBar.addView(Ui.iconBtn(this, R.drawable.ic_arrow_back, 24, Color.WHITE) { close() })
@@ -181,6 +180,8 @@ class PlayerActivity : BaseActivity() {
         bottom.addView(actions, Ui.lp(-1, -2))
         root.addView(bottom, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM))
         setContentView(root)
+        edgeToEdge(root, topBar, bottom)
+        barIcons(false)
 
         setupGestures()
         player.addListener(object : Player.Listener {
@@ -251,6 +252,8 @@ class PlayerActivity : BaseActivity() {
         val vis = if (on) View.VISIBLE else View.GONE
         topBar.visibility = vis; bottom.visibility = vis
         playBtn.visibility = if (on) View.VISIBLE else View.GONE
+        // הסרטון עד קצה המסך; פסי המערכת מופיעים רק עם הכפתורים (ובמצב רוחב לא מופיעים)
+        immersive(!on || resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE)
         if (on) scheduleHide()
     }
 
@@ -381,10 +384,7 @@ class PlayerActivity : BaseActivity() {
 
     private fun applyOrientation() {
         val land = resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
-        WindowCompat.setDecorFitsSystemWindows(window, !land)
-        val ctl = WindowInsetsControllerCompat(window, window.decorView)
-        if (land) { ctl.hide(WindowInsetsCompat.Type.systemBars()); ctl.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE }
-        else ctl.show(WindowInsetsCompat.Type.systemBars())
+        immersive(land || !controlsOn)
         actions.visibility = if (land) View.GONE else View.VISIBLE
         window.decorView.post { applyZoom() }
     }

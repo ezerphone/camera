@@ -46,7 +46,6 @@ class ViewerActivity : BaseActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        systemBars(Color.BLACK, false)
         val data = intent.data
         if (intent.action == Intent.ACTION_VIEW && data != null) {
             external = true
@@ -92,8 +91,7 @@ class ViewerActivity : BaseActivity() {
 
         topBar = LinearLayout(this).apply {
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(Ui.dp(context, 8), Ui.dp(context, 24), Ui.dp(context, 8), Ui.dp(context, 8))
-            background = GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, intArrayOf(0xAA000000.toInt(), 0))
+            setPadding(Ui.dp(context, 8), Ui.dp(context, 4), Ui.dp(context, 8), Ui.dp(context, 4))
         }
         topBar.addView(Ui.iconBtn(this, R.drawable.ic_arrow_back, 24, Color.WHITE) { close() })
         topBar.addView(View(this), Ui.lp(0, 1, 1f))
@@ -102,8 +100,7 @@ class ViewerActivity : BaseActivity() {
 
         actions = LinearLayout(this).apply {
             gravity = Gravity.CENTER
-            background = GradientDrawable(GradientDrawable.Orientation.BOTTOM_TOP, intArrayOf(0xCC000000.toInt(), 0))
-            setPadding(0, Ui.dp(context, 12), 0, Ui.dp(context, 10))
+            setPadding(0, Ui.dp(context, 6), 0, Ui.dp(context, 6))
         }
         favBtn = Ui.iconBtn(this, R.drawable.ic_favorite_border, 24, Color.WHITE) { toggleFav() }
         if (!external) actions.addView(favBtn, Ui.lp(0, Ui.dp(this, 48), 1f))
@@ -113,6 +110,8 @@ class ViewerActivity : BaseActivity() {
         if (!external) actions.addView(Ui.iconBtn(this, R.drawable.ic_delete, 24, Color.WHITE) { deleteCurrent() }, Ui.lp(0, Ui.dp(this, 48), 1f))
         root.addView(actions, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM))
         setContentView(root)
+        edgeToEdge(root, topBar, actions)
+        applyMode()
         setupGestures()
         load()
     }
@@ -209,8 +208,25 @@ class ViewerActivity : BaseActivity() {
 
     private fun toggleControls() {
         controlsOn = !controlsOn
+        applyMode()
+    }
+
+    /**
+     * כמו בגוגל תמונות: עם הכפתורים - רקע בצבע המסך (לבן במצב בהיר), בלי מסגרת שחורה ובלי פס שחור למטה.
+     * בלחיצה על התמונה - הכפתורים ופסי המערכת נעלמים והרקע שחור, לצפייה במסך מלא.
+     */
+    private fun applyMode() {
         val vis = if (controlsOn) View.VISIBLE else View.GONE
         topBar.visibility = vis; actions.visibility = vis
+        val back = if (controlsOn) Ui.bg(this) else Color.BLACK
+        val ic = if (controlsOn) Ui.fg(this) else Color.WHITE
+        val a = bg.alpha
+        bg.color = back; bg.alpha = a
+        val bar = (back and 0x00FFFFFF) or 0xE6000000.toInt()
+        topBar.setBackgroundColor(bar); actions.setBackgroundColor(bar)
+        for (g in listOf(topBar, actions)) for (i in 0 until g.childCount) (g.getChildAt(i) as? ImageView)?.setColorFilter(ic)
+        immersive(!controlsOn)
+        barIcons(controlsOn && !Ui.night(this))
     }
 
     private fun toggleFav() {
