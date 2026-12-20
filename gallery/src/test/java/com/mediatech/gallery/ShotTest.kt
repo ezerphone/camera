@@ -92,4 +92,26 @@ class ShotTest {
         val empty = Robolectric.buildActivity(MainActivity::class.java).setup().get()
         shadowOf(android.os.Looper.getMainLooper()).idle(); shot(empty, "12_empty")
     }
+
+    @Test fun icon() {
+        val app = ApplicationProvider.getApplicationContext<android.app.Application>()
+        val out = Bitmap.createBitmap(1000, 330, Bitmap.Config.ARGB_8888); val c = Canvas(out); c.drawColor(0xFF3C4043.toInt())
+        val p = Paint(Paint.ANTI_ALIAS_FLAG)
+        val shapes = listOf<(Path) -> Unit>({ it.addCircle(150f, 150f, 120f, Path.Direction.CW) },
+            { it.addRoundRect(380f, 30f, 620f, 270f, 60f, 60f, Path.Direction.CW) },
+            { it.addRoundRect(710f, 30f, 950f, 270f, 24f, 24f, Path.Direction.CW) })
+        val xs = listOf(30, 380, 710)
+        for ((i, mk) in shapes.withIndex()) {
+            val layer = Bitmap.createBitmap(1000, 330, Bitmap.Config.ARGB_8888); val lc = Canvas(layer)
+            // שכבות האייקון: 108 יחידות, החלק הנראה הוא 72 האמצעיות
+            val size = (240 * 108 / 72f).toInt(); val off = (size - 240) / 2
+            for (res in listOf(R.drawable.ic_launcher_background, R.drawable.ic_launcher_foreground)) {
+                val d = app.getDrawable(res)!!; d.setBounds(xs[i] - off, 30 - off, xs[i] - off + size, 30 - off + size); d.draw(lc)
+            }
+            val path = Path(); mk(path)
+            c.save(); c.clipPath(path); c.drawBitmap(layer, 0f, 0f, p); c.restore()
+        }
+        File("/tmp/shots").mkdirs()
+        File("/tmp/shots/icon.png").outputStream().use { out.compress(Bitmap.CompressFormat.PNG, 100, it) }
+    }
 }

@@ -1,0 +1,13 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
+    <!-- מגן וכרטיסים -->
+    <group android:translateX="17.3" android:translateY="15.8" android:scaleX="0.765" android:scaleY="0.765">
+        <path android:fillColor="#1A56DB" android:pathData="M48,16 L74,26 V48 C74,66 63,77 48,84 C33,77 22,66 22,48 V26 Z" />
+        <group android:rotation="-12" android:pivotX="46" android:pivotY="46">
+            <path android:fillColor="#9DB8F5" android:pathData="M38,32 h16 a4,4 0 0 1 4,4 v20 a4,4 0 0 1 -4,4 h-16 a4,4 0 0 1 -4,-4 v-20 a4,4 0 0 1 4,-4 z" />
+        </group>
+        <path android:fillColor="#FFFFFF" android:pathData="M43,35 h16 a4,4 0 0 1 4,4 v20 a4,4 0 0 1 -4,4 h-16 a4,4 0 0 1 -4,-4 v-20 a4,4 0 0 1 4,-4 z" />
+        <path android:fillColor="#1A56DB" android:pathData="M42,58 L48,49 L53,54 L57,50 L61,58 Z" />
+        <path android:fillColor="#FFD166" android:pathData="M53.5,41 a2.5,2.5 0 1 0 5,0 a2.5,2.5 0 1 0 -5,0 z" />
+    </group>
+</vector>
