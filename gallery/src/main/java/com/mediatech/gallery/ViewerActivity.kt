@@ -46,6 +46,7 @@ class ViewerActivity : BaseActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        systemBars(Color.BLACK, false)
         val data = intent.data
         if (intent.action == Intent.ACTION_VIEW && data != null) {
             external = true

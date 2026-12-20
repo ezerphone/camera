@@ -151,6 +151,17 @@ open class BaseActivity : AppCompatActivity() {
         Ui.applyTheme(this)
         super.onCreate(savedInstanceState)
         window.decorView.layoutDirection = View.LAYOUT_DIRECTION_RTL
+        systemBars(Ui.bg(this), !Ui.night(this))
+    }
+
+    /** צבע פסי המערכת (שעון למעלה, ניווט למטה), כמו בגוגל תמונות: בצבע הרקע של המסך. */
+    fun systemBars(color: Int, lightIcons: Boolean) {
+        window.statusBarColor = color
+        window.navigationBarColor = color
+        androidx.core.view.WindowCompat.getInsetsController(window, window.decorView).apply {
+            isAppearanceLightStatusBars = lightIcons
+            isAppearanceLightNavigationBars = lightIcons
+        }
     }
 
     fun request(pi: PendingIntent, onOk: () -> Unit) {

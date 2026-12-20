@@ -37,17 +37,38 @@ object Ocr {
         return dir.parentFile!!
     }
 
+    /**
+     * הכנה לזיהוי: אפור, ותמונה קטנה (כמו צילום מסך) מוגדלת פי 2-3.
+     * בבדיקה על צילום מסך של 640 פיקסלים, ההגדלה הוסיפה את רוב השורות שלא זוהו.
+     */
+    private fun prepare(src: Bitmap): Bitmap {
+        val m = max(src.width, src.height)
+        val s = when { m < 800 -> 3f; m < 1700 -> 2f; else -> 1f }
+        val out = Bitmap.createBitmap((src.width * s).toInt(), (src.height * s).toInt(), Bitmap.Config.ARGB_8888)
+        val p = android.graphics.Paint(android.graphics.Paint.FILTER_BITMAP_FLAG or android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+            colorFilter = android.graphics.ColorMatrixColorFilter(android.graphics.ColorMatrix().apply { setSaturation(0f) })
+        }
+        android.graphics.Canvas(out).apply { drawColor(android.graphics.Color.WHITE); scale(s, s); drawBitmap(src, 0f, 0f, p) }
+        return out
+    }
+
+    /** מסנן שורות "רעש" שנוצרות מאייקונים: שורה עם פחות משתי אותיות/ספרות. */
+    private fun clean(t: String) = t.lines().map { it.trim() }
+        .filter { l -> l.count { it.isLetterOrDigit() } >= 2 }
+        .joinToString("\n")
+
     fun extract(ctx: Context, uri: Uri): String {
-        val bmp: Bitmap = ImageDecoder.decodeBitmap(ImageDecoder.createSource(ctx.contentResolver, uri)) { dec, info, _ ->
+        val src: Bitmap = ImageDecoder.decodeBitmap(ImageDecoder.createSource(ctx.contentResolver, uri)) { dec, info, _ ->
             dec.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
             dec.setTargetSampleSize(max(1, max(info.size.width, info.size.height) / 2600))
-        }.copy(Bitmap.Config.ARGB_8888, false)
+        }
+        val bmp = prepare(src).also { src.recycle() }
         val api = TessBaseAPI()
         try {
             if (!api.init(dataDir(ctx).absolutePath, "heb+eng")) throw IllegalStateException("init")
             api.pageSegMode = TessBaseAPI.PageSegMode.PSM_AUTO
             api.setImage(bmp)
-            return api.getUTF8Text()?.trim().orEmpty()
+            return clean(api.getUTF8Text().orEmpty())
         } finally { api.recycle(); bmp.recycle() }
     }
 
@@ -67,7 +88,13 @@ object Ocr {
             setPadding(Ui.dp(a, 14), Ui.dp(a, 12), Ui.dp(a, 14), Ui.dp(a, 12))
             background = Ui.round(Ui.chip(a), 12, a)
         }
-        box.addView(ScrollView(a).apply { addView(out) }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = Ui.dp(a, 12) })
+        // הטקסט נגלל בתוך חלון בגובה מוגבל, והכפתורים תמיד נראים מתחתיו
+        val maxH = (a.resources.displayMetrics.heightPixels * 0.5f).toInt()
+        val scroll = object : ScrollView(a) {
+            override fun onMeasure(w: Int, h: Int) = super.onMeasure(w, View.MeasureSpec.makeMeasureSpec(maxH, View.MeasureSpec.AT_MOST))
+        }
+        scroll.addView(out)
+        box.addView(scroll, LinearLayout.LayoutParams(-1, -2).apply { topMargin = Ui.dp(a, 12) })
         val btns = LinearLayout(a).apply { gravity = Gravity.END; visibility = View.GONE; setPadding(0, Ui.dp(a, 12), 0, 0) }
         fun btn(label: String, icon: Int, primary: Boolean, click: () -> Unit) = TextView(a).apply {
             text = label; textSize = 14f; gravity = Gravity.CENTER
@@ -85,6 +112,8 @@ object Ocr {
         }, LinearLayout.LayoutParams(-2, -2).apply { marginStart = Ui.dp(a, 8) })
         box.addView(btns)
         sheet.setContentView(box)
+        sheet.behavior.skipCollapsed = true
+        sheet.behavior.state = com.google.android.material.bottomsheet.BottomSheetBehavior.STATE_EXPANDED
         sheet.show()
         io.execute {
             val r = try { Result.success(extract(a.applicationContext, uri)) } catch (t: Throwable) { Result.failure(t) }
@@ -97,7 +126,6 @@ object Ocr {
                     out.text = if (r.isFailure) "לא ניתן לזהות טקסט בתמונה הזו" else "לא נמצא טקסט בתמונה"
                     out.setTextIsSelectable(false); out.setTextColor(Ui.muted(a))
                 } else { out.text = text; btns.visibility = View.VISIBLE }
-                out.maxHeight = (a.resources.displayMetrics.heightPixels * 0.55f).toInt()
             }
         }
     }

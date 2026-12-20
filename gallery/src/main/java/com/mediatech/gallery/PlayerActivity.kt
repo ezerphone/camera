@@ -76,6 +76,7 @@ class PlayerActivity : BaseActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        systemBars(Color.BLACK, false)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         ids = intent.getLongArrayExtra("ids") ?: LongArray(0)
         index = intent.getIntExtra("index", 0)
