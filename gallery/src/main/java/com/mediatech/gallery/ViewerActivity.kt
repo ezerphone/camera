@@ -212,21 +212,20 @@ class ViewerActivity : BaseActivity() {
     }
 
     /**
-     * כמו בגוגל תמונות: עם הכפתורים - רקע בצבע המסך (לבן במצב בהיר), בלי מסגרת שחורה ובלי פס שחור למטה.
-     * בלחיצה על התמונה - הכפתורים ופסי המערכת נעלמים והרקע שחור, לצפייה במסך מלא.
+     * התמונה תמיד במסך מלא על רקע שחור, בלי להקטין אותה.
+     * הסרגלים שקופים: רק אייקונים לבנים מעל התמונה, עם הצללה עדינה מאוד בקצוות כדי שיראו אותם גם על תמונה בהירה.
+     * לחיצה על התמונה מעלימה את האייקונים ואת פסי המערכת.
      */
     private fun applyMode() {
         val vis = if (controlsOn) View.VISIBLE else View.GONE
         topBar.visibility = vis; actions.visibility = vis
-        val back = if (controlsOn) Ui.bg(this) else Color.BLACK
-        val ic = if (controlsOn) Ui.fg(this) else Color.WHITE
         val a = bg.alpha
-        bg.color = back; bg.alpha = a
-        val bar = (back and 0x00FFFFFF) or 0xE6000000.toInt()
-        topBar.setBackgroundColor(bar); actions.setBackgroundColor(bar)
-        for (g in listOf(topBar, actions)) for (i in 0 until g.childCount) (g.getChildAt(i) as? ImageView)?.setColorFilter(ic)
+        bg.color = Color.BLACK; bg.alpha = a
+        topBar.background = GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, intArrayOf(0x40000000, 0))
+        actions.background = GradientDrawable(GradientDrawable.Orientation.BOTTOM_TOP, intArrayOf(0x40000000, 0))
+        for (g in listOf(topBar, actions)) for (k in 0 until g.childCount) (g.getChildAt(k) as? ImageView)?.setColorFilter(Color.WHITE)
         immersive(!controlsOn)
-        barIcons(controlsOn && !Ui.night(this))
+        barIcons(false)
     }
 
     private fun toggleFav() {
