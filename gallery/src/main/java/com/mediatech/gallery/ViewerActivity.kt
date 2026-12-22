@@ -7,6 +7,7 @@ import android.graphics.ImageDecoder
 import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.os.Bundle
+import android.provider.MediaStore
 import android.provider.OpenableColumns
 import android.view.GestureDetector
 import android.view.Gravity
@@ -57,6 +58,22 @@ class ViewerActivity : BaseActivity() {
                 }
             } } catch (_: Throwable) {}
             list = listOf(Video(-1, name, System.currentTimeMillis(), 0, size, 0, 0, "", 0, 0, false, data))
+            // תמונה שנפתחה מאפליקציה אחרת: אם היא תמונה במכשיר, אפשר להחליק בין התמונות שבאותה תיקייה
+            try {
+                val id = if (data.authority == MediaStore.AUTHORITY) android.content.ContentUris.parseId(data)
+                else contentResolver.query(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, arrayOf(MediaStore.Images.Media._ID),
+                    "${MediaStore.Images.Media.DISPLAY_NAME}=? AND ${MediaStore.Images.Media.SIZE}=?", arrayOf(name, size.toString()), null)
+                    ?.use { c -> if (c.moveToFirst()) c.getLong(0) else -1L } ?: -1L
+                if (id >= 0) {
+                    val all = Repo.photos(this)
+                    val me = all.firstOrNull { it.id == id }
+                    if (me != null) {
+                        list = all.filter { it.path == me.path }
+                        index = list.indexOfFirst { it.id == id }.coerceAtLeast(0)
+                        external = false
+                    }
+                }
+            } catch (_: Throwable) {}
         } else {
             ids = intent.getLongArrayExtra("ids") ?: LongArray(0)
             list = Repo.byIds(ids).filter { !it.isVideo }
@@ -146,27 +163,36 @@ class ViewerActivity : BaseActivity() {
                 if (scale > 1f && e2.pointerCount == 1) { tx -= dx; ty -= dy; apply() }
                 return true
             }
-            override fun onFling(e1: MotionEvent?, e2: MotionEvent, vx: Float, vy: Float): Boolean {
-                if (scale <= 1f && e1 != null && abs(vx) > 900 && abs(vx) > abs(vy) * 1.5f && !external) {
-                    val next = if (vx < 0) index + 1 else index - 1      // החלקה שמאלה = הבאה
-                    if (next in list.indices) { index = next; load() }
-                    return true
-                }
-                return false
-            }
         })
         // החלקה למטה סוגרת: התמונה זזה עם האצבע והרקע מתבהר
         val slop = android.view.ViewConfiguration.get(this).scaledTouchSlop
-        var sx = 0f; var sy = 0f; var dismiss = false
+        var sx = 0f; var sy = 0f; var dismiss = false; var hdrag = false
+        var vt: android.view.VelocityTracker? = null
+        // מעבר בין תמונות: התמונה זזה עם האצבע. בעברית, גרירה ימינה = התמונה הבאה (הישנה יותר), כמו סדר הרשת
+        fun target(dx: Float) = if (dx > 0) index + 1 else index - 1
         touch.setOnTouchListener { _, ev ->
+            if (ev.actionMasked == MotionEvent.ACTION_DOWN) { vt?.recycle(); vt = android.view.VelocityTracker.obtain() }
+            vt?.addMovement(ev)
             when (ev.actionMasked) {
-                MotionEvent.ACTION_DOWN -> { sx = ev.x; sy = ev.y; dismiss = false }
+                MotionEvent.ACTION_DOWN -> { sx = ev.x; sy = ev.y; dismiss = false; hdrag = false }
                 MotionEvent.ACTION_MOVE -> {
                     val dx = ev.x - sx; val dy = ev.y - sy
+                    if (!dismiss && !hdrag && scale <= 1f && ev.pointerCount == 1 && list.size > 1 && abs(dx) > slop * 2 && abs(dx) > abs(dy) * 1.3f) hdrag = true
+                    if (hdrag) { img.translationX = if (target(dx) in list.indices) dx else dx * 0.25f; return@setOnTouchListener true }
                     if (!dismiss && scale <= 1f && ev.pointerCount == 1 && dy > slop * 2 && dy > abs(dx) * 1.5f) { dismiss = true; if (controlsOn) toggleControls() }
                     if (dismiss) { dragDismiss(dx, dy); return@setOnTouchListener true }
                 }
-                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> if (dismiss) {
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> if (hdrag) {
+                    hdrag = false
+                    val dx = ev.x - sx
+                    vt?.computeCurrentVelocity(1000)
+                    val vx = vt?.xVelocity ?: 0f
+                    val t = target(dx)
+                    val go = ev.actionMasked == MotionEvent.ACTION_UP && t in list.indices &&
+                        (abs(dx) > root.width * 0.22f || (abs(vx) > 1000 && (vx > 0) == (dx > 0)))
+                    if (go) pageTo(t, dx > 0) else img.animate().translationX(0f).setDuration(180).start()
+                    return@setOnTouchListener true
+                } else if (dismiss) {
                     dismiss = false
                     if (ev.y - sy > Ui.dp(this, 110)) close() else settle()
                     return@setOnTouchListener true
@@ -174,6 +200,18 @@ class ViewerActivity : BaseActivity() {
             }
             sg.onTouchEvent(ev); if (!sg.isInProgress) gd.onTouchEvent(ev); true
         }
+    }
+
+    /** אנימציית מעבר: הנוכחית יוצאת לצד אחד, הבאה נכנסת מהצד השני. */
+    private fun pageTo(t: Int, toRight: Boolean) {
+        val w = root.width.toFloat()
+        img.animate().translationX(if (toRight) w else -w).setDuration(150).withEndAction {
+            index = t
+            img.setImageBitmap(cur?.let { Thumbs.cached(it.id) })
+            load()
+            img.translationX = if (toRight) -w else w
+            img.animate().translationX(0f).setDuration(170).start()
+        }.start()
     }
 
     private fun dragDismiss(dx: Float, dy: Float) {

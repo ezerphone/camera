@@ -100,6 +100,9 @@ object Repo {
         return c.ok && c.size == v.size && c.mod == v.modified
     }
 
+    /** כל התמונות (בלי סרטונים), מהחדשה לישנה. */
+    fun photos(ctx: Context): List<Video> = query(ctx, false, false).sortedByDescending { it.taken }
+
     private fun query(ctx: Context, trashed: Boolean): List<Video> =
         (query(ctx, trashed, true) + query(ctx, trashed, false)).sortedByDescending { it.taken }
 

@@ -213,7 +213,14 @@ object Actions {
         if (vs.isEmpty()) return
         val i = if (vs.size == 1) Intent(Intent.ACTION_SEND).putExtra(Intent.EXTRA_STREAM, vs[0].uri)
         else Intent(Intent.ACTION_SEND_MULTIPLE).putParcelableArrayListExtra(Intent.EXTRA_STREAM, ArrayList(vs.map { it.uri }))
-        i.type = "video/*"; i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        // סוג הקובץ האמיתי: תמונות כ-image, סרטונים כ-video (קודם הכול נשלח כ"וידאו" ולכן הופיע רק בלוטות')
+        i.type = when {
+            vs.size == 1 -> ctx.contentResolver.getType(vs[0].uri) ?: if (vs[0].isVideo) "video/*" else "image/*"
+            vs.all { it.isVideo } -> "video/*"
+            vs.none { it.isVideo } -> "image/*"
+            else -> "*/*"
+        }
+        i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         ctx.startActivity(Intent.createChooser(i, null))
     }
 
@@ -275,10 +282,24 @@ object Actions {
         }.show()
     }
 
+    /**
+     * מחיקה (העברה לסל המחזור) עם אישור אחד בלבד:
+     * בדרך כלל אנדרואיד עצמו מציג חלון אישור, ולכן לא מוסיפים חלון משלנו.
+     * רק אם לגלריה ניתנה הרשאת "ניהול מדיה" (אז המערכת לא שואלת), מוצג חלון האישור שלנו.
+     */
     fun confirmTrash(a: BaseActivity, vs: List<Video>, onDone: () -> Unit) {
+        if (vs.isEmpty()) return
+        val systemAsks = android.os.Build.VERSION.SDK_INT < 31 || !MediaStore.canManageMedia(a)
+        if (systemAsks) { trash(a, vs, onDone); return }
+        val what = when {
+            vs.size == 1 -> if (vs[0].isVideo) "הסרטון" else "התמונה"
+            vs.all { it.isVideo } -> "${vs.size} סרטונים"
+            vs.none { it.isVideo } -> "${vs.size} תמונות"
+            else -> "${vs.size} פריטים"
+        }
         AlertDialog.Builder(a)
-            .setTitle(if (vs.size == 1) "למחוק סרטון אחד?" else "למחוק ${vs.size} סרטונים?")
-            .setMessage("הסרטון יועבר לסל המחזור וימחק לצמיתות אחרי 30 יום.")
+            .setTitle("להעביר את $what לסל המחזור?")
+            .setMessage("פריטים בסל המחזור נמחקים לצמיתות אחרי 30 יום.")
             .setPositiveButton("העבר לסל") { _, _ -> trash(a, vs, onDone) }
             .setNegativeButton("ביטול", null).show()
     }

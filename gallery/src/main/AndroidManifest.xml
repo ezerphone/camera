@@ -6,6 +6,8 @@
     <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="32" />
     <!-- גישה לרישום של המצלמה. מוענקת רק אם הגלריה חתומה באותו מפתח כמו המצלמה, והמצלמה הותקנה קודם -->
     <uses-permission android:name="com.mediatek.camera.permission.META" />
+    <!-- אופציונלי: אם המשתמש מאשר "ניהול מדיה" בהגדרות, המחיקה לא דורשת את חלון המערכת -->
+    <uses-permission android:name="android.permission.MANAGE_MEDIA" />
 
     <queries>
         <provider android:authorities="com.mediatek.camera.meta" />
