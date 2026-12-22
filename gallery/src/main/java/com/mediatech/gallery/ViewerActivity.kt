@@ -222,13 +222,8 @@ class ViewerActivity : BaseActivity() {
         val ic = if (controlsOn) Ui.fg(this) else Color.WHITE
         val a = bg.alpha
         bg.color = back; bg.alpha = a
-        // סרגלים אטומים, והתמונה מוצגת בשטח שביניהם: לא מוסתרת ולא "שקופה" מתחת לכפתורים
-        topBar.setBackgroundColor(back); actions.setBackgroundColor(back)
-        root.post {
-            android.transition.TransitionManager.beginDelayedTransition(root, android.transition.ChangeBounds().setDuration(180))
-            (img.layoutParams as FrameLayout.LayoutParams).setMargins(0, if (controlsOn) topBar.height else 0, 0, if (controlsOn) actions.height else 0)
-            img.requestLayout()
-        }
+        val bar = (back and 0x00FFFFFF) or 0xE6000000.toInt()
+        topBar.setBackgroundColor(bar); actions.setBackgroundColor(bar)
         for (g in listOf(topBar, actions)) for (i in 0 until g.childCount) (g.getChildAt(i) as? ImageView)?.setColorFilter(ic)
         immersive(!controlsOn)
         barIcons(controlsOn && !Ui.night(this))
