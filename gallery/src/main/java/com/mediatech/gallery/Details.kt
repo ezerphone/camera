@@ -26,14 +26,14 @@ object Details {
             c.addView(Ui.text(a, sub, 12f, Ui.muted(a)).apply { textDirection = View.TEXT_DIRECTION_LTR; textAlignment = View.TEXT_ALIGNMENT_VIEW_START })
             r.addView(c); box.addView(r)
         }
-        row(R.drawable.ic_schedule, SimpleDateFormat("d בMMMM yyyy, HH:mm", loc).format(dt), SimpleDateFormat("EEEE", loc).format(dt))
+        if (v.taken > 0) row(R.drawable.ic_schedule, SimpleDateFormat("d בMMMM yyyy, HH:mm", loc).format(dt), SimpleDateFormat("EEEE", loc).format(dt))
         val meta = buildList {
             if (v.isVideo && v.durMs > 0) add(Ui.duration(v.durMs))
             if (v.size > 0) add(Ui.sizeText(v.size))
             if (v.w > 0) add("${v.w}×${v.h}")
         }.joinToString(" · ")
         row(if (v.isVideo) R.drawable.ic_videocam else R.drawable.ic_photo_library, v.name, meta)
-        if (v.path.isNotEmpty()) row(R.drawable.ic_folder, "Camera", v.path.trimEnd('/'))
+        if (v.path.isNotEmpty()) row(R.drawable.ic_folder, folderName(v.folder), v.path.trimEnd('/'))
         BottomSheetDialog(a).apply { setContentView(box) }.show()
     }
 }

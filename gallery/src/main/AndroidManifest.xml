@@ -3,6 +3,8 @@
 
     <uses-permission android:name="android.permission.READ_MEDIA_VIDEO" />
     <uses-permission android:name="android.permission.READ_MEDIA_IMAGES" />
+    <!-- אנדרואיד 14+: גישה לחלק מהפריטים -->
+    <uses-permission android:name="android.permission.READ_MEDIA_VISUAL_USER_SELECTED" />
     <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="32" />
     <!-- גישה לרישום של המצלמה. מוענקת רק אם הגלריה חתומה באותו מפתח כמו המצלמה, והמצלמה הותקנה קודם -->
     <uses-permission android:name="com.mediatek.camera.permission.META" />
@@ -21,21 +23,21 @@
         android:supportsRtl="true"
         android:theme="@style/Theme.Gallery">
 
-        <activity android:name=".MainActivity" android:exported="true">
+        <activity android:name=".MainActivity" android:exported="true" android:configChanges="orientation|screenSize|keyboardHidden|keyboard|navigation|screenLayout|smallestScreenSize">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
-        <activity android:name=".AlbumActivity" android:exported="false" />
-        <activity android:name=".TrashActivity" android:exported="false" />
+        <activity android:name=".AlbumActivity" android:exported="false" android:configChanges="orientation|screenSize|keyboardHidden|keyboard|navigation|screenLayout|smallestScreenSize" />
+        <activity android:name=".TrashActivity" android:exported="false" android:configChanges="orientation|screenSize|keyboardHidden|keyboard|navigation|screenLayout|smallestScreenSize" />
         <activity android:name=".SettingsActivity" android:exported="false" />
-        <activity android:name=".TrimActivity" android:exported="false" android:screenOrientation="portrait" />
+        <activity android:name=".TrimActivity" android:exported="false" android:configChanges="orientation|screenSize|keyboardHidden|keyboard|navigation|screenLayout|smallestScreenSize|uiMode" android:screenOrientation="portrait" />
         <!-- "פתח באמצעות": סרטון ייפתח רק אם עבר אימות; תמונות נפתחות תמיד -->
         <activity
             android:name=".PlayerActivity"
             android:exported="true"
-            android:configChanges="orientation|screenSize|keyboardHidden|screenLayout|smallestScreenSize"
+            android:configChanges="orientation|screenSize|keyboardHidden|keyboard|navigation|screenLayout|smallestScreenSize|uiMode"
             android:screenOrientation="fullSensor">
             <intent-filter>
                 <action android:name="android.intent.action.VIEW" />
@@ -43,7 +45,8 @@
                 <data android:scheme="content" android:mimeType="video/*" />
             </intent-filter>
         </activity>
-        <activity android:name=".ViewerActivity" android:exported="true" android:theme="@style/Theme.Gallery.Viewer">
+        <activity android:name=".ViewerActivity" android:exported="true" android:theme="@style/Theme.Gallery.Viewer"
+            android:configChanges="orientation|screenSize|keyboardHidden|keyboard|navigation|screenLayout|smallestScreenSize">
             <intent-filter>
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />

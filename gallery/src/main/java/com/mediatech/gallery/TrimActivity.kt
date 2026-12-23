@@ -43,10 +43,15 @@ class TrimActivity : BaseActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val id = intent.getLongExtra("id", -1)
-        video = Repo.videos.firstOrNull { it.id == id } ?: run { finish(); return }
+        video = Repo.videos.firstOrNull { it.id == id && it.isVideo } ?: run { finish(); return }
+        // שאריות מחיתוך שנקטע (המערכת סגרה את האפליקציה באמצע)
+        cacheDir.listFiles { f -> f.name.startsWith("trim_") }?.forEach { it.delete() }
         val dur = video.durMs.coerceAtLeast(1000)
 
-        player = ExoPlayer.Builder(this).build().apply { setMediaItem(MediaItem.fromUri(video.uri)); prepare() }
+        player = ExoPlayer.Builder(this)
+            .setAudioAttributes(androidx.media3.common.AudioAttributes.Builder().setUsage(androidx.media3.common.C.USAGE_MEDIA)
+                .setContentType(androidx.media3.common.C.AUDIO_CONTENT_TYPE_MOVIE).build(), true)
+            .setHandleAudioBecomingNoisy(true).build().apply { setMediaItem(MediaItem.fromUri(video.uri)); prepare() }
         val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setBackgroundColor(Color.BLACK) }
         val top = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL; setPadding(Ui.dp(context, 10), Ui.dp(context, 24), Ui.dp(context, 14), Ui.dp(context, 8)) }
         top.addView(Ui.iconBtn(this, R.drawable.ic_close, 24, Color.WHITE) { finish() })
@@ -65,7 +70,10 @@ class TrimActivity : BaseActivity() {
             valueFrom = 0f; valueTo = dur.toFloat(); setValues(0f, dur.toFloat()); stepSize = 0f
             labelBehavior = com.google.android.material.slider.LabelFormatter.LABEL_GONE
             addOnChangeListener { s, _, fromUser ->
-                if (fromUser) { player.seekTo(s.values[0].toLong()); updateLabel() }
+                if (fromUser) {
+                    // מציג את הפריים של הידית שזזה: התחלה או סוף
+                    stopPreview(); player.seekTo(s.values[if (s.activeThumbIndex == 1) 1 else 0].toLong()); updateLabel()
+                }
             }
         }
         frame.addView(slider, android.widget.FrameLayout.LayoutParams(-1, Ui.dp(this, 56), Gravity.CENTER_VERTICAL))
@@ -73,8 +81,7 @@ class TrimActivity : BaseActivity() {
         label = Ui.text(this, "", 13f, 0xFFDDDDDD.toInt()).apply { gravity = Gravity.CENTER; layoutDirection = View.LAYOUT_DIRECTION_LTR; setPadding(0, Ui.dp(context, 10), 0, Ui.dp(context, 8)) }
         root.addView(label, Ui.lp(-1, -2))
         root.addView(Ui.withIcon(this, Ui.text(this, "תצוגה מקדימה", 14f, Color.WHITE).apply { gravity = Gravity.CENTER }, R.drawable.ic_play_arrow, Color.WHITE, 20, 6).apply { setOnClickListener {
-            val s = slider.values[0].toLong(); player.seekTo(s); player.play()
-            h.postDelayed({ player.pause() }, (slider.values[1] - slider.values[0]).toLong())
+            stopPreview(); player.seekTo(slider.values[0].toLong()); player.play(); h.postDelayed(previewEnd, 50)
         } }, Ui.lp(-1, Ui.dp(this, 48)).apply { bottomMargin = Ui.dp(this@TrimActivity, 24) })
         setContentView(root)
         updateLabel()
@@ -94,6 +101,17 @@ class TrimActivity : BaseActivity() {
         }
     }
 
+    /** עוצר את התצוגה המקדימה בדיוק בסוף הקטע שנבחר. */
+    private val previewEnd = object : Runnable {
+        override fun run() {
+            if (player.currentPosition >= slider.values[1].toLong() || player.playbackState == androidx.media3.common.Player.STATE_ENDED) player.pause()
+            else h.postDelayed(this, 50)
+        }
+    }
+    private fun stopPreview() { h.removeCallbacks(previewEnd); player.pause() }
+
+    override fun onStop() { super.onStop(); if (::player.isInitialized) stopPreview() }
+
     private fun updateLabel() {
         val a = slider.values[0].toLong(); val b = slider.values[1].toLong()
         label.text = "${Ui.duration(a)} – ${Ui.duration(b)} · ${Ui.duration(b - a)}"
@@ -103,21 +121,24 @@ class TrimActivity : BaseActivity() {
     private fun save() {
         val a = slider.values[0].toLong(); val b = slider.values[1].toLong()
         if (b - a < 1000) { toast("הקטע קצר מדי"); return }
-        player.pause()
+        stopPreview()
         dialog = AlertDialog.Builder(this).setMessage("שומר…").setCancelable(false).show()
         val tmp = File(cacheDir, "trim_${System.currentTimeMillis()}.mp4")
         val item = MediaItem.Builder().setUri(video.uri)
             .setClippingConfiguration(MediaItem.ClippingConfiguration.Builder().setStartPositionMs(a).setEndPositionMs(b).build()).build()
-        val t = Transformer.Builder(this).addListener(object : Transformer.Listener {
-            override fun onCompleted(c: Composition, r: ExportResult) { finishSave(tmp) }
-            override fun onError(c: Composition, r: ExportResult, e: ExportException) { dialog?.dismiss(); tmp.delete(); toast("החיתוך נכשל") }
+        transformer = Transformer.Builder(this).addListener(object : Transformer.Listener {
+            override fun onCompleted(c: Composition, r: ExportResult) { transformer = null; finishSave(tmp) }
+            override fun onError(c: Composition, r: ExportResult, e: ExportException) { transformer = null; dialog?.dismiss(); tmp.delete(); toast("החיתוך נכשל") }
         }).build()
-        t.start(EditedMediaItem.Builder(item).build(), tmp.absolutePath)
+        transformer!!.start(EditedMediaItem.Builder(item).build(), tmp.absolutePath)
     }
+
+    private var transformer: Transformer? = null
 
     private fun finishSave(tmp: File) {
         Executors.newSingleThreadExecutor().execute {
             var ok = false
+            var uri: android.net.Uri? = null
             try {
                 val stamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
                 val cv = ContentValues().apply {
@@ -126,16 +147,22 @@ class TrimActivity : BaseActivity() {
                     put(MediaStore.Video.Media.RELATIVE_PATH, "DCIM/Camera")
                     put(MediaStore.Video.Media.IS_PENDING, 1)
                 }
-                val uri = contentResolver.insert(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, cv)!!
+                uri = contentResolver.insert(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, cv)!!
                 contentResolver.openOutputStream(uri)!!.use { o -> tmp.inputStream().use { it.copyTo(o) } }
-                contentResolver.update(uri, ContentValues().apply { put(MediaStore.Video.Media.IS_PENDING, 0) }, null, null)
                 val (hash, len) = Repo.fingerprint(this, uri)
-                ok = Repo.registerWithCamera(this, hash, len)
+                if (Repo.registerWithCamera(this, hash, len))
+                    ok = contentResolver.update(uri, ContentValues().apply { put(MediaStore.Video.Media.IS_PENDING, 0) }, null, null) > 0
             } catch (_: Throwable) {}
+            // נכשל בשלב כלשהו: לא משאירים קובץ חלקי או קובץ שלא יוצג
+            if (!ok) uri?.let { try { contentResolver.delete(it, null, null) } catch (_: Throwable) {} }
             tmp.delete()
-            h.post { dialog?.dismiss(); toast(if (ok) "נשמר" else "נשמר, אבל ללא רישום"); finish() }
+            h.post { if (!isDestroyed) dialog?.dismiss(); if (!isDestroyed) { toast(if (ok) "נשמר" else "החיתוך נכשל"); if (ok) finish() } }
         }
     }
 
-    override fun onDestroy() { h.removeCallbacksAndMessages(null); player.release(); super.onDestroy() }
+    override fun onDestroy() {
+        h.removeCallbacksAndMessages(null); transformer?.cancel(); dialog?.dismiss()
+        if (::player.isInitialized) player.release()
+        super.onDestroy()
+    }
 }

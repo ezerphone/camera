@@ -33,7 +33,7 @@ class VideoGrid(ctx: Context) : RecyclerView(ctx) {
     }
 
     var videos: List<Video> = emptyList()
-        set(v) { field = v; rebuild() }
+        set(v) { if (v != field) { field = v; rebuild() } }     // אותה רשימה: לא מצייר מחדש
     val selected = LinkedHashSet<Long>()
     var selecting = false
         private set
@@ -63,17 +63,27 @@ class VideoGrid(ctx: Context) : RecyclerView(ctx) {
         clipToPadding = false
     }
 
+    private var shownDur = Prefs.showDuration(ctx)
+    private var shownDay = today()
+    private fun today() = Calendar.getInstance().let { it.get(Calendar.YEAR) * 1000 + it.get(Calendar.DAY_OF_YEAR) }
+
     fun reloadColumns() {
-        val c = levelCols(Prefs.cols(context))
-        if (c != lm.spanCount) { lm.spanCount = c; rebuild() } else adapter?.notifyDataSetChanged()
+        val c = levelCols(Prefs.cols(context)); val d = Prefs.showDuration(context); val t = today()
+        if (c == lm.spanCount && d == shownDur && t == shownDay) return
+        shownDur = d; shownDay = t; lm.spanCount = c; rebuild()
     }
 
-    fun startSelecting() { selecting = true; onSelection(selected.size); adapter?.notifyDataSetChanged() }
-    fun clearSelection() { selecting = false; selected.clear(); onSelection(0); adapter?.notifyDataSetChanged() }
+    private val selPayload = Any()
+    /** רק סימוני הבחירה השתנו: בלי לטעון שוב את התמונות. */
+    private fun redrawSelection() { adapter?.notifyItemRangeChanged(0, rows.size, selPayload) }
+
+    fun startSelecting() { selecting = true; onSelection(selected.size); redrawSelection() }
+    fun clearSelection() { selecting = false; selected.clear(); endDrag(); onSelection(0); redrawSelection() }
     fun selectedVideos(): List<Video> = videos.filter { it.id in selected }
 
     /** תווית חודש של המיקום (לבועת הגלילה המהירה). */
     fun labelAt(pos: Int): String {
+        if (rows.isEmpty()) return ""
         for (i in pos.coerceIn(0, rows.size - 1) downTo 0) { val r = rows[i]; if (r is Row.Item) return monthLabel(r.v.taken) }
         return (rows.firstOrNull { it is Row.Item } as? Row.Item)?.let { monthLabel(it.v.taken) } ?: ""
     }
@@ -101,11 +111,17 @@ class VideoGrid(ctx: Context) : RecyclerView(ctx) {
         }
         closeHead()
         rows = out
-        selected.retainAll(videos.map { it.id }.toSet())
+        rowOf = HashMap<Long, Int>(out.size * 2).also { m -> out.forEachIndexed { i, r -> if (r is Row.Item) m[r.v.id] = i } }
+        val before = selected.size
+        selected.retainAll(rowOf.keys)
+        dragBase = dragBase.filterTo(HashSet()) { it in rowOf }
+        if (dragAnchor != null && dragAnchor !in rowOf) endDrag()
         adapter?.notifyDataSetChanged()
+        if (selecting && selected.size != before) { if (selected.isEmpty()) clearSelection() else onSelection(selected.size) }
     }
 
     // ------------------------------------------------------------------ מחוות: צביטה וגרירת בחירה
+    private var rowOf: Map<Long, Int> = emptyMap()
     private var pinching = false
     private var pinchAcc = 1f
     private val scaleDet = ScaleGestureDetector(ctx, object : ScaleGestureDetector.SimpleOnScaleGestureListener() {
@@ -118,6 +134,8 @@ class VideoGrid(ctx: Context) : RecyclerView(ctx) {
         }
     })
 
+    init { scaleDet.isQuickScaleEnabled = false }      // לחיצה ומיד גלילה לא משנה את מספר העמודות
+
     private fun setColsKeepingPosition(c: Int) {
         val first = lm.findFirstVisibleItemPosition()
         val id = (rows.getOrNull(first) as? Row.Item)?.v?.id ?: (rows.getOrNull(first + 1) as? Row.Item)?.v?.id
@@ -128,21 +146,37 @@ class VideoGrid(ctx: Context) : RecyclerView(ctx) {
         if (p >= 0) scrollToRow((p - 1).coerceAtLeast(0))
     }
 
-    private var dragAnchor = -1
+    private var dragAnchor: Long? = null           // מזהה הפריט (לא מספר שורה: הרשימה יכולה להתעדכן באמצע)
     private var dragAdd = true
     private var dragBase: Set<Long> = emptySet()
     private var dragCancelled = false
+    private var dragMoved = false
+    private var downX = 0f
+    private var downY = 0f
     private var lastX = 0f
     private var lastY = 0f
+    private var lastFrame = 0L
+    private val slop = android.view.ViewConfiguration.get(ctx).scaledTouchSlop
+
     private val autoScroll = object : Runnable {
         override fun run() {
-            if (dragAnchor < 0) return
+            if (dragAnchor == null) return
+            val now = android.os.SystemClock.uptimeMillis()
+            val dt = (now - lastFrame).coerceIn(1, 50); lastFrame = now
             val edge = Ui.dp(context, 64)
-            val dy = when { lastY < edge -> -Ui.dp(context, 14); lastY > height - edge -> Ui.dp(context, 14); else -> 0 }
-            if (dy != 0) { scrollBy(0, dy); dragTo(lastX, lastY) }
+            // גוללים רק כשהאצבע באמת נגררה לכיוון הקצה, ולא כשהלחיצה הארוכה התחילה לידו
+            val dir = when {
+                !dragMoved -> 0
+                lastY < edge && lastY < downY - slop -> -1
+                lastY > height - edge && lastY > downY + slop -> 1
+                else -> 0
+            }
+            if (dir != 0) { scrollBy(0, (dir * dt * Ui.dp(context, 800) / 1000).toInt()); dragTo(lastX, lastY) }
             postOnAnimation(this)
         }
     }
+
+    private fun endDrag() { dragAnchor = null; removeCallbacks(autoScroll) }
 
     private fun cancelChildren(e: MotionEvent) {
         val c = MotionEvent.obtain(e); c.action = MotionEvent.ACTION_CANCEL
@@ -150,38 +184,46 @@ class VideoGrid(ctx: Context) : RecyclerView(ctx) {
     }
 
     override fun dispatchTouchEvent(e: MotionEvent): Boolean {
-        scaleDet.onTouchEvent(e)
-        if (!pinching && dragAnchor < 0 && e.pointerCount > 1) { pinching = true; cancelChildren(e) }
+        if (e.actionMasked == MotionEvent.ACTION_DOWN) { endDrag(); pinching = false; downX = e.x; downY = e.y; lastX = e.x; lastY = e.y }
+        if (dragAnchor == null) scaleDet.onTouchEvent(e)
+        if (!pinching && dragAnchor == null && e.pointerCount > 1) { pinching = true; cancelChildren(e) }
         if (pinching) {
             if (e.actionMasked == MotionEvent.ACTION_UP || e.actionMasked == MotionEvent.ACTION_CANCEL) pinching = false
             return true
         }
-        if (dragAnchor >= 0) {
-            if (!dragCancelled) { cancelChildren(e); dragCancelled = true; removeCallbacks(autoScroll); postOnAnimation(autoScroll) }
+        if (dragAnchor != null) {
+            if (!dragCancelled) {
+                cancelChildren(e); dragCancelled = true; lastFrame = android.os.SystemClock.uptimeMillis()
+                removeCallbacks(autoScroll); postOnAnimation(autoScroll)
+            }
             lastX = e.x; lastY = e.y
+            if (!dragMoved && (kotlin.math.abs(lastX - downX) > slop || kotlin.math.abs(lastY - downY) > slop)) dragMoved = true
             when (e.actionMasked) {
-                MotionEvent.ACTION_MOVE -> dragTo(e.x, e.y)
-                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> { dragAnchor = -1; removeCallbacks(autoScroll) }
+                MotionEvent.ACTION_MOVE -> if (dragMoved) dragTo(e.x, e.y)
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> endDrag()
             }
             return true
         }
         return super.dispatchTouchEvent(e)
     }
 
-    private fun beginDrag(pos: Int, add: Boolean) {
-        dragAnchor = pos; dragAdd = add; dragCancelled = false
-        dragBase = HashSet(selected).apply { val r = rows[pos]; if (r is Row.Item) remove(r.v.id) }
+    private fun beginDrag(id: Long, add: Boolean) {
+        dragAnchor = id; dragAdd = add; dragCancelled = false; dragMoved = false
+        dragBase = HashSet(selected).apply { remove(id) }
     }
 
     private fun dragTo(x: Float, y: Float) {
-        val child = findChildViewUnder(x, y) ?: return
+        val from = rowOf[dragAnchor ?: return] ?: return
+        val child = findChildViewUnder(x, y.coerceIn(0f, (height - 1).coerceAtLeast(0).toFloat())) ?: return
         val p = getChildAdapterPosition(child)
         if (p == NO_POSITION) return
-        val range = (minOf(dragAnchor, p)..maxOf(dragAnchor, p)).mapNotNull { (rows.getOrNull(it) as? Row.Item)?.v?.id }
-        selected.clear(); selected.addAll(dragBase)
-        if (dragAdd) selected.addAll(range) else selected.removeAll(range.toSet())
+        val range = (minOf(from, p)..maxOf(from, p)).mapNotNull { (rows.getOrNull(it) as? Row.Item)?.v?.id }
+        val next = LinkedHashSet(dragBase)
+        if (dragAdd) next.addAll(range) else next.removeAll(range.toSet())
+        if (next == selected) return
+        selected.clear(); selected.addAll(next)
         onSelection(selected.size)
-        adapter?.notifyDataSetChanged()
+        redrawSelection()
     }
 
     // ------------------------------------------------------------------ תצוגה
@@ -232,6 +274,22 @@ class VideoGrid(ctx: Context) : RecyclerView(ctx) {
             }
         }
 
+        override fun onBindViewHolder(h: VH, p: Int, payloads: MutableList<Any>) {
+            val row = rows[p]
+            if (payloads.isNotEmpty() && row is Row.Item) bindSelection(h.itemView as FrameLayout, row.v) else onBindViewHolder(h, p)
+        }
+
+        private fun bindSelection(cell: FrameLayout, v: Video) {
+            val img = cell.findViewById<ImageView>(1); val ring = cell.findViewById<ImageView>(4)
+            val small = lm.spanCount >= 5
+            val on = v.id in selected
+            cell.setBackgroundColor(if (on) (if (Ui.night(context)) 0xFF243B66.toInt() else 0xFFE8F0FE.toInt()) else Color.TRANSPARENT)
+            img.scaleX = if (on) 0.86f else 1f; img.scaleY = img.scaleX
+            if (selecting && !small) { ring.visibility = View.VISIBLE; ringStyle(ring, on, false) }
+            else if (selecting && on) { ring.visibility = View.VISIBLE; ringStyle(ring, true, false) }
+            else ring.visibility = View.GONE
+        }
+
         override fun onBindViewHolder(h: VH, p: Int) {
             val row = rows[p]
             if (row is Row.Head) {
@@ -245,7 +303,7 @@ class VideoGrid(ctx: Context) : RecyclerView(ctx) {
                 val toggleDay = {
                     if (all) selected.removeAll(row.ids.toSet()) else selected.addAll(row.ids)
                     if (!selecting) selecting = true
-                    onSelection(selected.size); notifyDataSetChanged()
+                    onSelection(selected.size); redrawSelection()
                 }
                 head.setOnClickListener { if (selecting) toggleDay() }
                 head.setOnLongClickListener { if (!trashMode) toggleDay(); true }
@@ -256,7 +314,6 @@ class VideoGrid(ctx: Context) : RecyclerView(ctx) {
             val img = cell.findViewById<ImageView>(1)
             val dur = cell.findViewById<TextView>(2)
             val left = cell.findViewById<TextView>(3)
-            val ring = cell.findViewById<ImageView>(4)
             Thumbs.load(context, v, if (lm.spanCount <= 2) 540 else 360, img)
             img.transitionName = "media_${v.id}"
             val small = lm.spanCount >= 5
@@ -264,21 +321,15 @@ class VideoGrid(ctx: Context) : RecyclerView(ctx) {
             dur.text = Ui.duration(v.durMs)
             if (trashMode && v.expires > 0) {
                 val days = ((v.expires - System.currentTimeMillis() / 1000) / 86400).coerceAtLeast(0)
-                left.visibility = View.VISIBLE; left.text = "$days ימים"
+                left.visibility = View.VISIBLE; left.text = when (days) { 0L -> "היום"; 1L -> "יום אחד"; else -> "$days ימים" }
             } else left.visibility = View.GONE
-            val on = v.id in selected
-            cell.setBackgroundColor(if (on) 0xFFE8F0FE.toInt() else Color.TRANSPARENT)
-            img.scaleX = if (on) 0.86f else 1f; img.scaleY = img.scaleX
-            if (selecting && !small) { ring.visibility = View.VISIBLE; ringStyle(ring, on, false) }
-            else if (selecting && on) { ring.visibility = View.VISIBLE; ringStyle(ring, true, false) }
-            else ring.visibility = View.GONE
+            bindSelection(cell, v)
             cell.setOnClickListener {
                 if (selecting) toggle(v) else onOpen(v, videos, img)
             }
             cell.setOnLongClickListener {
-                val pos = h.bindingAdapterPosition
-                if (!selecting) { selecting = true; selected.add(v.id); onSelection(selected.size); notifyDataSetChanged(); if (pos >= 0) beginDrag(pos, true) }
-                else { toggle(v); if (pos >= 0) beginDrag(pos, v.id in selected) }
+                if (!selecting) { selecting = true; selected.add(v.id); onSelection(selected.size); redrawSelection(); beginDrag(v.id, true) }
+                else { toggle(v); beginDrag(v.id, v.id in selected) }
                 true
             }
         }
@@ -286,7 +337,7 @@ class VideoGrid(ctx: Context) : RecyclerView(ctx) {
         private fun toggle(v: Video) {
             if (!selected.add(v.id)) selected.remove(v.id)
             onSelection(selected.size)
-            notifyDataSetChanged()
+            redrawSelection()
         }
     }
 
@@ -328,7 +379,9 @@ class FastScrollFrame(ctx: Context, val grid: VideoGrid) : FrameLayout(ctx) {
             if (thumb.alpha < 0.5f && e.actionMasked == MotionEvent.ACTION_DOWN) return@setOnTouchListener false
             val f = ((e.rawY - IntArray(2).also { getLocationOnScreen(it) }[1] - thumbH / 2f) / (height - thumbH).coerceAtLeast(1)).coerceIn(0f, 1f)
             when (e.actionMasked) {
-                MotionEvent.ACTION_DOWN -> { dragging = true; parent.requestDisallowInterceptTouchEvent(true); bubble.animate().cancel(); bubble.alpha = 1f; removeCallbacks(hide) }
+                MotionEvent.ACTION_DOWN -> { dragging = true; parent.requestDisallowInterceptTouchEvent(true); bubble.animate().cancel(); bubble.alpha = 1f; removeCallbacks(hide)
+                    thumb.animate().cancel(); thumb.alpha = 1f; grid.stopScroll()
+                    bubble.text = grid.labelAt((f * (grid.rowCount - 1)).toInt()); bubble.translationY = thumb.translationY }
                 MotionEvent.ACTION_MOVE -> {
                     val p = (f * (grid.rowCount - 1)).toInt()
                     grid.scrollToRow(p); place(f); bubble.text = grid.labelAt(p)

@@ -19,6 +19,8 @@ class AlbumActivity : BaseActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        filter = savedInstanceState?.getInt("filter") ?: 0
+        newestFirst = savedInstanceState?.getBoolean("newest") ?: true
         kind = intent.getStringExtra("kind") ?: "camera"
         name = intent.getStringExtra("name")
         val title = when (kind) { "camera" -> "הכל"; "fav" -> "מועדפים"; "videos" -> "סרטונים"; "photos" -> "תמונות"; "folder" -> folderName(name ?: ""); else -> name ?: "" }
@@ -28,6 +30,7 @@ class AlbumActivity : BaseActivity() {
             onDone = { reload() }
             onMenu = { anchor -> showMenu(anchor) }
             refreshTop()
+            setEmpty(R.drawable.ic_photo_library, "אין פריטים להצגה", null)
         }
         chipRow = LinearLayout(this).apply { setPadding(Ui.dp(this@AlbumActivity, 12), 0, Ui.dp(this@AlbumActivity, 12), Ui.dp(this@AlbumActivity, 6)) }
         page.insertBelowTop(chipRow!!)
@@ -35,7 +38,11 @@ class AlbumActivity : BaseActivity() {
         drawChips()
     }
 
+    override fun onSaveInstanceState(out: Bundle) { super.onSaveInstanceState(out); out.putInt("filter", filter); out.putBoolean("newest", newestFirst) }
+
     override fun onResume() { super.onResume(); page.grid.reloadColumns(); show(); Repo.refresh(this) { show() } }
+
+    override fun onMediaChanged() = show()
 
     @Deprecated("back")
     override fun onBackPressed() { if (!page.handleBack()) super.onBackPressed() }
@@ -58,7 +65,7 @@ class AlbumActivity : BaseActivity() {
             "custom" -> store.albumIds(name ?: "").let { f -> Repo.videos.filter { it.id in f } }
             "videos" -> Repo.videos.filter { it.isVideo }
             "photos" -> Repo.videos.filter { !it.isVideo }
-            "folder" -> Repo.videos.filter { it.path.trimEnd('/') == name }
+            "folder" -> Repo.videos.filter { it.folder == name }
             else -> Repo.videos
         }
         val now = Calendar.getInstance()
@@ -69,7 +76,7 @@ class AlbumActivity : BaseActivity() {
             else -> list
         }
         if (!newestFirst) list = list.reversed()
-        page.grid.videos = list
+        page.show(list)
     }
 
     private fun showMenu(anchor: View) {
@@ -83,7 +90,7 @@ class AlbumActivity : BaseActivity() {
             when (it.itemId) {
                 1 -> page.grid.startSelecting()
                 2 -> { newestFirst = !newestFirst; show() }
-                3 -> Actions.promptName(this, "שנה שם אלבום", name ?: "") { n -> Store.get(this).renameAlbum(name ?: "", n); name = n; intent.putExtra("name", n); recreate() }
+                3 -> Actions.renameAlbum(this, name ?: "") { n -> name = n; intent.putExtra("name", n); recreate() }
                 4 -> startActivity(Intent(this, TrashActivity::class.java))
                 5 -> startActivity(Intent(this, SettingsActivity::class.java))
             }

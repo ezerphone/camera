@@ -54,6 +54,6 @@ class SettingsActivity : BaseActivity() {
         section("סל מחזור")
         row("סל המחזור", "הפריטים נמחקים אחרי 30 יום", { startActivity(Intent(this, TrashActivity::class.java)) })
         section("אודות")
-        row("גרסה", "1.0", null)
+        row("גרסה", packageManager.getPackageInfo(packageName, 0).versionName, null)
     }
 }

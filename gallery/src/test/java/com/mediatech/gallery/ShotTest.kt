@@ -91,6 +91,9 @@ class ShotTest {
         Repo.videos = emptyList()
         val empty = Robolectric.buildActivity(MainActivity::class.java).setup().get()
         shadowOf(android.os.Looper.getMainLooper()).idle(); shot(empty, "12_empty")
+        val tr = Robolectric.buildActivity(TrashActivity::class.java).setup().get()
+        shadowOf(android.os.Looper.getMainLooper()).idle(); shot(tr, "17_trash_empty")
+        Repo.fixed = false; Repo.loaded = false
     }
 
     @Test fun icon() {

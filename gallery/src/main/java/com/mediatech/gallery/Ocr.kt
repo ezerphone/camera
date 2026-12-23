@@ -17,6 +17,7 @@ import com.google.android.material.bottomsheet.BottomSheetDialog
 import com.googlecode.tesseract.android.TessBaseAPI
 import java.io.File
 import java.util.concurrent.Executors
+import kotlin.math.abs
 import kotlin.math.max
 
 /** חילוץ טקסט מתמונה, אופליין לגמרי (Tesseract, עברית ואנגלית). */
@@ -42,7 +43,7 @@ object Ocr {
      * בבדיקה על צילום מסך של 640 פיקסלים, ההגדלה הוסיפה את רוב השורות שלא זוהו.
      */
     private fun prepare(src: Bitmap): Bitmap {
-        val m = max(src.width, src.height)
+        val m = if (src.height > src.width * 1.9f) src.width * 16 / 9 else max(src.width, src.height)
         val s = when { m < 800 -> 3f; m < 1700 -> 2f; else -> 1f }
         val out = Bitmap.createBitmap((src.width * s).toInt(), (src.height * s).toInt(), Bitmap.Config.ARGB_8888)
         val p = android.graphics.Paint(android.graphics.Paint.FILTER_BITMAP_FLAG or android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
@@ -127,10 +128,44 @@ object Ocr {
     fun extract(ctx: Context, uri: Uri): String {
         val src: Bitmap = ImageDecoder.decodeBitmap(ImageDecoder.createSource(ctx.contentResolver, uri)) { dec, info, _ ->
             dec.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
-            dec.setTargetSampleSize(max(1, max(info.size.width, info.size.height) / 2600))
+            val w = info.size.width; val h = info.size.height
+            // צילום מסך ארוך: ההקטנה לפי הרוחב (אחרת הטקסט נעלם), ועד 40 מיליון פיקסלים בזיכרון
+            var s = if (h > w * 3) max(1, w / 1600) else max(1, max(w, h) / 2600)
+            while ((w / s).toLong() * (h / s) > 40_000_000L) s++
+            dec.setTargetSampleSize(s)
         }
-        val bmp = prepare(src).also { src.recycle() }
         val dir = dataDir(ctx).absolutePath
+        try {
+            if (src.height <= src.width * 3) return page(src, dir)
+            // קטעים בגובה של מסך, שנחתכים ברווח שבין שורות
+            val out = ArrayList<String>()
+            var y = 0
+            while (y < src.height) {
+                val want = y + src.width * 2
+                val end = if (want >= src.height) src.height else quietRow(src, want - src.width / 4, want)
+                val part = Bitmap.createBitmap(src, 0, y, src.width, end - y)
+                page(part, dir).takeIf { it.isNotEmpty() }?.let { out.add(it) }
+                if (part !== src) part.recycle()
+                y = end
+            }
+            return out.joinToString("\n")
+        } finally { src.recycle() }
+    }
+
+    /** השורה הכי "ריקה" בטווח, כדי לא לחתוך שורת טקסט באמצע. */
+    internal fun quietRow(b: Bitmap, from: Int, to: Int): Int {
+        val px = IntArray(b.width); var best = to; var bestV = Long.MAX_VALUE
+        for (r in to downTo from) {
+            b.getPixels(px, 0, b.width, 0, r - 1, b.width, 1)
+            var v = 0L; var i = 4
+            while (i < px.size) { v += abs(android.graphics.Color.green(px[i]) - android.graphics.Color.green(px[i - 4])); i += 4 }
+            if (v < bestV) { bestV = v; best = r; if (v == 0L) break }
+        }
+        return best
+    }
+
+    private fun page(src: Bitmap, dir: String): String {
+        val bmp = prepare(src)
         try {
             val api = TessBaseAPI()
             val main = try {
@@ -188,6 +223,7 @@ object Ocr {
         sheet.behavior.state = com.google.android.material.bottomsheet.BottomSheetBehavior.STATE_EXPANDED
         sheet.show()
         io.execute {
+            if (!sheet.isShowing) return@execute            // החלון נסגר לפני שהגיע התור
             val r = try { Result.success(extract(a.applicationContext, uri)) } catch (t: Throwable) { Result.failure(t) }
             a.runOnUiThread {
                 if (!sheet.isShowing) return@runOnUiThread

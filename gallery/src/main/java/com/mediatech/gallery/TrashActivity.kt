@@ -31,13 +31,15 @@ class TrashActivity : BaseActivity() {
                 background = Ui.round(Ui.chip(context), 12, context)
                 setPadding(Ui.dp(context, 12), Ui.dp(context, 10), Ui.dp(context, 12), Ui.dp(context, 10))
             })
-            grid.onOpen = { v, _, _ -> toast("שחזר את הסרטון כדי לצפות בו") }
+            grid.onOpen = { v, _, _ -> toast("שחזר את הפריט כדי לצפות בו") }
             refreshTop()
+            setEmpty(R.drawable.ic_delete, "סל המחזור ריק", null)
         }
         setContentView(page)
     }
 
     override fun onResume() { super.onResume(); page.grid.reloadColumns(); show(); Repo.refresh(this) { show() } }
     @Deprecated("back") override fun onBackPressed() { if (!page.handleBack()) super.onBackPressed() }
-    private fun show() { page.grid.videos = Repo.trashed }
+    private fun show() { page.show(Repo.trashed) }
+    override fun onMediaChanged() = show()
 }

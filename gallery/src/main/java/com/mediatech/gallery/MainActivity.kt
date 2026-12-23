@@ -41,11 +41,21 @@ class MainActivity : BaseActivity() {
     private lateinit var search: SearchView
     private lateinit var navRow: LinearLayout
     private var tab = 0
-    private var loadingText: TextView? = null
 
     private val perms = if (Build.VERSION.SDK_INT >= 33) arrayOf(Manifest.permission.READ_MEDIA_VIDEO, Manifest.permission.READ_MEDIA_IMAGES)
     else arrayOf(Manifest.permission.READ_EXTERNAL_STORAGE)
-    private val askPerm = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { reload() }
+    private var askedAt = 0L
+    private val askPerm = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
+        // סירוב מיידי, בלי שהוצג חלון: אנדרואיד כבר לא שואל, ולכן פותחים את הגדרות האפליקציה
+        if (!hasPerm() && android.os.SystemClock.elapsedRealtime() - askedAt < 400) startActivity(
+            Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS, android.net.Uri.fromParts("package", packageName, null)))
+        reload()
+    }
+    private fun ask() {
+        askedAt = android.os.SystemClock.elapsedRealtime()
+        askPerm.launch(if (Build.VERSION.SDK_INT >= 34) perms + Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED else perms)
+    }
+    private lateinit var partialBar: TextView
 
     override fun onCreate(savedInstanceState: android.os.Bundle?) {
         super.onCreate(savedInstanceState)
@@ -69,7 +79,14 @@ class MainActivity : BaseActivity() {
             grid.onOpen = { v, list, from -> openPlayer(this@MainActivity, v, list, from) }
             onDone = { reloadQuiet() }
             refreshTop()
+            setEmpty(R.drawable.ic_video_library, "אין פריטים עדיין", "תמונות וסרטונים שתצלם יופיעו כאן")
         }
+        // אנדרואיד 14+: ניתנה גישה רק לחלק מהפריטים
+        partialBar = Ui.text(this, "יש גישה רק לחלק מהתמונות והסרטונים. לחץ לשינוי", 13f, Ui.accent).apply {
+            background = Ui.round(Ui.chip(context), 12, context); visibility = View.GONE
+            setPadding(Ui.dp(context, 14), Ui.dp(context, 10), Ui.dp(context, 14), Ui.dp(context, 10)); setOnClickListener { ask() }
+        }
+        videosPage.insertBelowTop(partialBar)
         albums = AlbumsView(this)
         search = SearchView(this)
         content.addView(videosPage, FrameLayout.LayoutParams(-1, -1))
@@ -82,8 +99,15 @@ class MainActivity : BaseActivity() {
         root.addView(View(this).apply { setBackgroundColor(Ui.chip(this@MainActivity)) }, Ui.lp(-1, 1))
         root.addView(navRow, Ui.lp(-1, Ui.dp(this, 64)))
         setContentView(root)
-        selectTab(0, false)
+        savedInstanceState?.let { search.restore(it) }
+        selectTab(savedInstanceState?.getInt("tab") ?: 0, false)
     }
+
+    override fun onSaveInstanceState(out: android.os.Bundle) { super.onSaveInstanceState(out); out.putInt("tab", tab); search.save(out) }
+
+    override fun onConfigurationChanged(c: android.content.res.Configuration) { super.onConfigurationChanged(c); if (tab == 1) albums.refresh() }
+
+    override fun onMediaChanged() { if (hasPerm()) render() }
 
     override fun onResume() {
         super.onResume()
@@ -94,7 +118,7 @@ class MainActivity : BaseActivity() {
 
     @Deprecated("back")
     override fun onBackPressed() {
-        if (tab == 0 && videosPage.handleBack()) return
+        if (tab == 0 && videosPage.handleBack() || tab == 2 && search.page.handleBack()) return
         if (tab != 0) { selectTab(0, false); return }
         super.onBackPressed()
     }
@@ -123,25 +147,30 @@ class MainActivity : BaseActivity() {
                 setOnClickListener { selectTab(idx, false) }
             }, Ui.lp(0, -1, 1f))
         }
+        videosPage.grid.reloadColumns(); search.grid.reloadColumns()
         if (i == 2) search.refresh()
         if (i == 2 && focus) search.focusInput()
         if (i == 1) albums.refresh()
     }
 
-    private fun hasPerm() = perms.all { ContextCompat.checkSelfPermission(this, it) == PackageManager.PERMISSION_GRANTED }
+    private fun granted(p: String) = ContextCompat.checkSelfPermission(this, p) == PackageManager.PERMISSION_GRANTED
+    private fun fullPerm() = perms.all { granted(it) }
+    private fun hasPerm() = fullPerm() || Build.VERSION.SDK_INT >= 34 && granted(Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED)
 
     private fun reloadQuiet() = Repo.refresh(this) { render() }
 
     private fun reload() {
         if (!hasPerm()) { showPermission(); return }
-        if (!Repo.loaded) showLoading() else render()
-        Repo.refresh(this, { i, n -> loadingText?.text = "בודק $i מתוך $n" }) { render() }
+        state.visibility = View.GONE
+        partialBar.visibility = if (fullPerm()) View.GONE else View.VISIBLE
+        render()                          // מה שכבר ידוע מוצג מיד; השאר מצטרף ברקע
+        Repo.refresh(this) { render() }
     }
 
     private fun render() {
-        videosPage.grid.videos = Repo.videos
-        albums.refresh(); search.refresh()
-        if (Repo.videos.isEmpty()) showEmpty() else state.visibility = View.GONE
+        videosPage.show(Repo.videos)
+        if (tab == 1) albums.refresh()
+        if (tab == 2) search.refresh()
     }
 
     private fun centered(build: LinearLayout.() -> Unit) {
@@ -162,23 +191,8 @@ class MainActivity : BaseActivity() {
         addView(TextView(context).apply {
             text = "אפשר גישה"; textSize = 14f; setTextColor(android.graphics.Color.WHITE); gravity = Gravity.CENTER
             background = Ui.round(Ui.accent, 24, context); setPadding(Ui.dp(context, 28), Ui.dp(context, 12), Ui.dp(context, 28), Ui.dp(context, 12))
-            setOnClickListener { askPerm.launch(perms) }
+            setOnClickListener { ask() }
         }, Ui.lp(-2, -2).apply { topMargin = Ui.dp(context, 22) })
-    }
-
-    private fun showLoading() = centered {
-        addView(android.widget.ProgressBar(context))
-        addView(Ui.text(context, "טוען…", 18f, Ui.fg(context), true).apply { gravity = Gravity.CENTER; setPadding(0, Ui.dp(context, 16), 0, Ui.dp(context, 6)) })
-        loadingText = Ui.text(context, "זה יקרה רק בפעם הראשונה", 13f, Ui.muted(context)).apply { gravity = Gravity.CENTER }
-        addView(loadingText)
-    }
-
-    private fun showEmpty() = centered {
-        addView(android.widget.ImageView(context).apply { setImageResource(R.drawable.ic_video_library); setColorFilter(Ui.muted(context))
-            scaleType = android.widget.ImageView.ScaleType.CENTER_INSIDE; setPadding(Ui.dp(context, 26), Ui.dp(context, 26), Ui.dp(context, 26), Ui.dp(context, 26))
-            background = Ui.round(Ui.chip(context), 28, context) }, LinearLayout.LayoutParams(Ui.dp(context, 96), Ui.dp(context, 96)))
-        addView(Ui.text(context, "אין פריטים עדיין", 19f, Ui.fg(context), true).apply { gravity = Gravity.CENTER; setPadding(0, Ui.dp(context, 14), 0, Ui.dp(context, 6)) })
-        addView(Ui.text(context, "תמונות וסרטונים שתצלם יופיעו כאן", 14f, Ui.muted(context)).apply { gravity = Gravity.CENTER })
     }
 }
 
@@ -191,7 +205,7 @@ class AlbumsView(private val a: BaseActivity) : LinearLayout(a) {
         setBackgroundColor(Ui.bg(a))
         val top = LinearLayout(a).apply { gravity = Gravity.CENTER_VERTICAL; setPadding(Ui.dp(a, 16), Ui.dp(a, 12), Ui.dp(a, 8), Ui.dp(a, 4)) }
         top.addView(Ui.text(a, "אלבומים", 22f, Ui.fg(a), true), Ui.lp(0, -2, 1f))
-        top.addView(Ui.iconBtn(a, R.drawable.ic_add) { Actions.promptName(a, "אלבום חדש") { n -> Store.get(a).createAlbum(n); refresh() } })
+        top.addView(Ui.iconBtn(a, R.drawable.ic_add) { Actions.newAlbum(a) { refresh() } })
         addView(top, Ui.lp(-1, -2))
         addView(ScrollView(a).apply { addView(body) }, Ui.lp(-1, 0, 1f))
     }
@@ -211,10 +225,17 @@ class AlbumsView(private val a: BaseActivity) : LinearLayout(a) {
     private fun section(title: String) = body.addView(Ui.text(a, title, 16f, Ui.fg(a), true).apply {
         setPadding(Ui.dp(a, 18), Ui.dp(a, 18), Ui.dp(a, 18), Ui.dp(a, 4)) })
 
+    private var shown: Any? = null
+
     fun refresh() {
-        body.removeAllViews()
         val store = Store.get(a)
         val vids = Repo.videos
+        val mine = store.albums().map { it to store.albumIds(it) }
+        // שום דבר לא השתנה: לא בונים מחדש (שומר על מיקום הגלילה)
+        val key = Triple(vids, mine, resources.displayMetrics.widthPixels)
+        if (key == shown) return
+        shown = key
+        body.removeAllViews()
         // קיצורים קבועים, כמו בגוגל תמונות
         val row1 = LinearLayout(a).apply { setPadding(Ui.dp(a, 12), Ui.dp(a, 8), Ui.dp(a, 12), 0) }
         val row2 = LinearLayout(a).apply { setPadding(Ui.dp(a, 12), Ui.dp(a, 8), Ui.dp(a, 12), 0) }
@@ -226,19 +247,18 @@ class AlbumsView(private val a: BaseActivity) : LinearLayout(a) {
         body.addView(row1); body.addView(row2)
 
         // תיקיות במכשיר
-        val folders = vids.groupBy { it.path.trimEnd('/') }.filterKeys { it.isNotEmpty() }
+        val folders = vids.filter { it.path.trimEnd('/').isNotEmpty() }.groupBy { it.folder }
             .toList().sortedWith(compareBy<Pair<String, List<Video>>> { if (it.first.endsWith("Camera")) 0 else 1 }.thenByDescending { it.second.size })
         if (folders.isNotEmpty()) {
             section("במכשיר")
-            grid(folders.map { (path, list) -> Triple(folderName(path), list) { open("folder", path) } }, null)
+            grid(folders.map { (path, list) -> Triple(folderName(path), list) { open("folder", path) } }, false)
         }
-        val mine = store.albums()
         section("האלבומים שלי")
         if (mine.isEmpty()) body.addView(Ui.text(a, "אין עדיין אלבומים. לחץ על + כדי ליצור.", 14f, Ui.muted(a)).apply { setPadding(Ui.dp(a, 18), Ui.dp(a, 6), Ui.dp(a, 18), 0) })
-        else grid(mine.map { n -> val ids = store.albumIds(n); Triple(n, vids.filter { it.id in ids }) { open("custom", n) } }, mine)
+        else grid(mine.map { (n, ids) -> Triple(n, vids.filter { it.id in ids }) { open("custom", n) } }, true)
     }
 
-    private fun grid(items: List<Triple<String, List<Video>, () -> Unit>>, custom: List<String>?) {
+    private fun grid(items: List<Triple<String, List<Video>, () -> Unit>>, custom: Boolean) {
         val g = GridLayout(a).apply { columnCount = 2; setPadding(Ui.dp(a, 12), Ui.dp(a, 4), Ui.dp(a, 12), 0) }
         val w = (resources.displayMetrics.widthPixels - Ui.dp(a, 24)) / 2
         for ((title, list, click) in items) {
@@ -251,11 +271,11 @@ class AlbumsView(private val a: BaseActivity) : LinearLayout(a) {
             list.firstOrNull()?.let { Thumbs.load(a, it, 400, img) }
             tile.addView(img, Ui.lp(w - Ui.dp(a, 12), w - Ui.dp(a, 12)))
             tile.addView(Ui.text(a, title, 14f, Ui.fg(a), true).apply { setPadding(0, Ui.dp(a, 6), 0, 0); maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END })
-            tile.addView(Ui.text(a, "${list.size} פריטים", 12f, Ui.muted(a)))
+            tile.addView(Ui.text(a, Ui.items(list.size), 12f, Ui.muted(a)))
             tile.setOnClickListener { click() }
-            if (custom != null) tile.setOnLongClickListener {
+            if (custom) tile.setOnLongClickListener {
                 androidx.appcompat.app.AlertDialog.Builder(a).setTitle(title).setItems(arrayOf("שנה שם", "מחק אלבום")) { _, i ->
-                    if (i == 0) Actions.promptName(a, "שנה שם אלבום", title) { n -> Store.get(a).renameAlbum(title, n); refresh() }
+                    if (i == 0) Actions.renameAlbum(a, title) { refresh() }
                     else { Store.get(a).deleteAlbum(title); refresh() }
                 }.show(); true
             }
@@ -265,14 +285,18 @@ class AlbumsView(private val a: BaseActivity) : LinearLayout(a) {
     }
 }
 
-fun folderName(path: String): String {
-    val last = path.trimEnd('/').substringAfterLast('/')
-    return when (last.lowercase()) { "camera" -> "מצלמה"; "screenshots" -> "צילומי מסך"; "download" -> "הורדות"; "pictures" -> "תמונות"; else -> last }
+/** שם תצוגה לתיקייה, לפי Video.folder. */
+fun folderName(folder: String): String {
+    val vol = folder.substringBefore('|', "")
+    val last = folder.substringAfter('|').trimEnd('/').substringAfterLast('/')
+    val card = if (vol.isEmpty() || vol == "external_primary") "" else " (כרטיס זיכרון)"
+    return when (last.lowercase()) { "camera" -> "מצלמה"; "screenshots" -> "צילומי מסך"; "download" -> "הורדות"; "pictures" -> "תמונות"; else -> last } + card
 }
 
 /** לשונית חיפוש: לפי שם, תאריך ומשך. */
 class SearchView(private val a: BaseActivity) : LinearLayout(a) {
-    val grid = VideoGrid(a)
+    val page = VideoPage(a, "")
+    val grid get() = page.grid
     private val input = EditText(a)
     private val filters = LinearLayout(a).apply { orientation = VERTICAL }
     private var date = 0
@@ -290,15 +314,24 @@ class SearchView(private val a: BaseActivity) : LinearLayout(a) {
                 override fun beforeTextChanged(s: CharSequence?, st: Int, c: Int, af: Int) {}
                 override fun onTextChanged(s: CharSequence?, st: Int, b: Int, c: Int) {}
             })
-            setOnEditorActionListener { _, _, _ -> Store.get(a).addRecent(text.toString()); true }
+            setOnEditorActionListener { _, _, _ ->
+                Store.get(a).addRecent(text.toString())
+                (a.getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager).hideSoftInputFromWindow(windowToken, 0); clearFocus(); true
+            }
         }
-        val top = LinearLayout(a).apply { setPadding(Ui.dp(a, 14), Ui.dp(a, 10), Ui.dp(a, 14), Ui.dp(a, 6)) }
+        val top = LinearLayout(a).apply { setPadding(Ui.dp(a, 8), Ui.dp(a, 2), Ui.dp(a, 8), Ui.dp(a, 2)) }
         top.addView(input, Ui.lp(-1, Ui.dp(a, 42)))
-        addView(top, Ui.lp(-1, -2))
-        addView(filters, Ui.lp(-1, -2))
+        page.topContent = top
+        page.insertBelowTop(filters)
+        page.setEmpty(R.drawable.ic_search, "לא נמצאו פריטים", null)
+        page.onDone = { a.onMediaChanged() }
+        page.refreshTop()
         grid.onOpen = { v, list, from -> Store.get(a).addRecent(input.text.toString()); openPlayer(a, v, list, from) }
-        addView(grid, Ui.lp(-1, 0, 1f))
+        addView(page, Ui.lp(-1, -1))
     }
+
+    fun save(b: android.os.Bundle) { b.putString("q", input.text.toString()); b.putInt("qd", date); b.putInt("ql", dur) }
+    fun restore(b: android.os.Bundle) { date = b.getInt("qd"); dur = b.getInt("ql"); input.setText(b.getString("q") ?: "") }
 
     fun focusInput() {
         input.requestFocus()
@@ -334,14 +367,15 @@ class SearchView(private val a: BaseActivity) : LinearLayout(a) {
                 rec.forEach { r -> filters.addView(Ui.withIcon(a, Ui.text(a, r, 15f), R.drawable.ic_history, Ui.muted(a), 22, 16).apply {
                     setPadding(Ui.dp(a, 18), Ui.dp(a, 10), Ui.dp(a, 18), Ui.dp(a, 10)); setOnClickListener { input.setText(r); input.setSelection(r.length) } }) }
             }
-            grid.visibility = View.GONE
+            if (grid.selecting) grid.clearSelection()
+            page.listFrame.visibility = View.GONE
             return
         }
-        grid.visibility = View.VISIBLE
+        page.listFrame.visibility = View.VISIBLE
         val now = Calendar.getInstance()
         val startOfDay = Calendar.getInstance().apply { set(Calendar.HOUR_OF_DAY, 0); set(Calendar.MINUTE, 0); set(Calendar.SECOND, 0); set(Calendar.MILLISECOND, 0) }.timeInMillis
         val day = 86_400_000L
-        grid.videos = vids.filter { v ->
+        page.show(vids.filter { v ->
             (q.isEmpty() || v.name.contains(q, true)) &&
                 when (date) {
                     1 -> v.taken >= startOfDay
@@ -351,6 +385,6 @@ class SearchView(private val a: BaseActivity) : LinearLayout(a) {
                     else -> true
                 } &&
                 when (dur) { 1 -> v.isVideo && v.durMs <= 60_000; 2 -> v.isVideo && v.durMs in 60_000..300_000; 3 -> v.isVideo && v.durMs > 300_000; else -> true }
-        }
+        })
     }
 }

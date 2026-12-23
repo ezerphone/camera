@@ -12,7 +12,6 @@ import android.view.MotionEvent
 import android.view.ScaleGestureDetector
 import android.view.GestureDetector
 import android.view.View
-import android.view.WindowManager
 import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
@@ -20,9 +19,6 @@ import android.widget.PopupMenu
 import android.widget.SeekBar
 import android.widget.TextView
 import androidx.appcompat.app.AlertDialog
-import androidx.core.view.WindowCompat
-import androidx.core.view.WindowInsetsCompat
-import androidx.core.view.WindowInsetsControllerCompat
 import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
 import androidx.media3.exoplayer.ExoPlayer
@@ -34,7 +30,6 @@ import java.util.Date
 import java.util.Locale
 
 class PlayerActivity : BaseActivity() {
-    private lateinit var ids: LongArray
     private var list: List<Video> = emptyList()
     private var index = 0
     private lateinit var player: ExoPlayer
@@ -76,26 +71,28 @@ class PlayerActivity : BaseActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-        ids = intent.getLongArrayExtra("ids") ?: LongArray(0)
-        index = intent.getIntExtra("index", 0)
+        val ids = intent.getLongArrayExtra("ids") ?: LongArray(0)
+        val want = savedInstanceState?.getLong("id") ?: ids.getOrNull(intent.getIntExtra("index", 0)) ?: -1L
+        savedInstanceState?.let { resumeAt = it.getLong("pos"); resumePlay = it.getBoolean("play") }
         val data = intent.data
         if (intent.action == Intent.ACTION_VIEW && data != null) {
             // "פתח באמצעות": קובץ מבחוץ. ייפתח רק אם עבר אימות (בדיקה ב-load)
             external = true
-            var name = "סרטון"; var size = 0L
-            try { contentResolver.query(data, null, null, null, null)?.use { c ->
-                if (c.moveToFirst()) {
-                    c.getColumnIndex(android.provider.OpenableColumns.DISPLAY_NAME).takeIf { it >= 0 }?.let { name = c.getString(it) ?: name }
-                    c.getColumnIndex(android.provider.OpenableColumns.SIZE).takeIf { it >= 0 }?.let { size = c.getLong(it) }
-                }
-            } } catch (_: Throwable) {}
-            list = listOf(Video(-1, name, System.currentTimeMillis(), 0, size, 0, 0, "", 0, 0, true, data))
-        } else list = Repo.byIds(ids).filter { it.isVideo }
+            list = listOf(Video(-1, "סרטון", 0, 0, 0, 0, 0, "", 0, 0, true, data))
+        } else {
+            list = Repo.byIds(ids).filter { it.isVideo }
+            // אחרי שהמערכת סגרה את האפליקציה: טוענים את הפריט עצמו (הוא עדיין יעבור אימות ב-load)
+            if (list.isEmpty()) Repo.lookup(this, want, true)?.let { list = listOf(it) }
+            index = list.indexOfFirst { it.id == want }.coerceAtLeast(0)
+        }
         if (list.isEmpty()) { finish(); return }
-        index = index.coerceIn(0, list.size - 1)
 
-        player = ExoPlayer.Builder(this).build()
+        player = ExoPlayer.Builder(this)
+            // עוצר מוזיקה אחרת בזמן הפעלה, ומשהה כשמנתקים אוזניות
+            .setAudioAttributes(androidx.media3.common.AudioAttributes.Builder().setUsage(androidx.media3.common.C.USAGE_MEDIA)
+                .setContentType(androidx.media3.common.C.AUDIO_CONTENT_TYPE_MOVIE).build(), true)
+            .setHandleAudioBecomingNoisy(true).build()
+        savedInstanceState?.let { player.setPlaybackSpeed(it.getFloat("speed", 1f)) }
         if (Prefs.rememberVolume(this)) player.volume = Prefs.volume(this)
 
         val root = FrameLayout(this).apply { background = bg }
@@ -110,7 +107,8 @@ class PlayerActivity : BaseActivity() {
         poster = ImageView(this).apply { scaleType = ImageView.ScaleType.FIT_CENTER; visibility = View.GONE }
         stage.addView(poster, FrameLayout.LayoutParams(-1, -1))
         root.addView(stage, FrameLayout.LayoutParams(-1, -1))
-        val tn = intent.getStringExtra("tn")
+        startId = cur?.id ?: -1
+        val tn = intent.getStringExtra("tn").takeIf { savedInstanceState == null }
         if (tn != null && !external) {
             poster.transitionName = tn
             Thumbs.cached(list[index].id)?.let { poster.setImageBitmap(it); poster.visibility = View.VISIBLE }
@@ -174,7 +172,7 @@ class PlayerActivity : BaseActivity() {
         actions = LinearLayout(this).apply { gravity = Gravity.CENTER }
         favBtn = Ui.iconBtn(this, R.drawable.ic_favorite_border, 24, Color.WHITE) { toggleFav() }
         if (!external) actions.addView(favBtn, Ui.lp(0, Ui.dp(this, 48), 1f))
-        actions.addView(Ui.iconBtn(this, R.drawable.ic_share, 24, Color.WHITE) { cur?.let { Actions.share(this, listOf(it)) } }, Ui.lp(0, Ui.dp(this, 48), 1f))
+        actions.addView(Ui.iconBtn(this, R.drawable.ic_share, 24, Color.WHITE) { if (!verifying) cur?.let { Actions.share(this, listOf(it)) } }, Ui.lp(0, Ui.dp(this, 48), 1f))
         actions.addView(Ui.iconBtn(this, R.drawable.ic_info_outline, 24, Color.WHITE) { showDetails() }, Ui.lp(0, Ui.dp(this, 48), 1f))
         if (!external) actions.addView(Ui.iconBtn(this, R.drawable.ic_delete, 24, Color.WHITE) { deleteCurrent() }, Ui.lp(0, Ui.dp(this, 48), 1f))
         bottom.addView(actions, Ui.lp(-1, -2))
@@ -186,7 +184,11 @@ class PlayerActivity : BaseActivity() {
         setupGestures()
         player.addListener(object : Player.Listener {
             override fun onRenderedFirstFrame() { poster.visibility = View.GONE }
-            override fun onIsPlayingChanged(isPlaying: Boolean) { updatePlayUi(); if (isPlaying) scheduleHide() else showControls(true) }
+            override fun onIsPlayingChanged(isPlaying: Boolean) {
+                updatePlayUi(); pv.keepScreenOn = isPlaying          // סרטון מושהה: המסך יכול להיכבות
+                if (isPlaying) scheduleHide() else if (!player.playWhenReady && !isFinishing) showControls(true)
+            }
+            override fun onPlayerError(e: androidx.media3.common.PlaybackException) { toast("לא ניתן להפעיל את הסרטון"); finish() }
             override fun onPlaybackStateChanged(state: Int) {
                 if (state == Player.STATE_READY) { tDur.text = Ui.duration(player.duration); seek.max = player.duration.toInt() }
                 if (state == Player.STATE_ENDED) { showControls(true); updatePlayUi() }
@@ -204,15 +206,19 @@ class PlayerActivity : BaseActivity() {
         // אימות בכל פתיחה: הנגן לא מקבל את הקובץ לפני שהחתימה אומתה, גם אם הוא הופיע ברשימה
         player.stop(); player.clearMediaItems()
         verifying = true; spinner.visibility = View.VISIBLE; playBtn.visibility = View.GONE
-        val my = i
-        java.util.concurrent.Executors.newSingleThreadExecutor().execute {
-            val ok = Repo.trustedByCache(this, v) || try { val (hh, len) = Repo.fingerprint(this, v.uri); Repo.isCameraVideo(this, hh, len) } catch (_: Throwable) { false }
+        val my = ++token
+        io.execute {
+            if (my != token) return@execute
+            if (external) readMeta(v)
+            val ok = Repo.verify(this, v) { my != token }
             runOnUiThread {
-                if (isDestroyed || my != index) return@runOnUiThread
+                if (isDestroyed || isFinishing || my != token) return@runOnUiThread
                 verifying = false; spinner.visibility = View.GONE
                 if (!ok) { toast("לא ניתן להציג את הקובץ"); finish(); return@runOnUiThread }
-                player.setMediaItem(MediaItem.fromUri(v.uri)); player.prepare()
-                player.playWhenReady = Prefs.autoplay(this)
+                player.setMediaItem(MediaItem.fromUri(v.uri), resumeAt); player.prepare()
+                // לא מתחילים לנגן אם בינתיים יצאו מהמסך
+                player.playWhenReady = (resumePlay ?: Prefs.autoplay(this)) && lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED)
+                resumeAt = 0; resumePlay = null
                 updatePlayUi()
             }
         }
@@ -221,6 +227,31 @@ class PlayerActivity : BaseActivity() {
         muteBtn.setImageResource(if (player.volume == 0f) R.drawable.ic_volume_off else R.drawable.ic_volume_up)
         updatePlayUi(); showControls(true)
     }
+
+    private var resumeAt = 0L
+    private var resumePlay: Boolean? = null
+    private var startId = -1L
+    @Volatile private var token = 0
+    private val io = java.util.concurrent.Executors.newSingleThreadExecutor()
+
+    override fun onSaveInstanceState(out: Bundle) {
+        super.onSaveInstanceState(out)
+        if (!::player.isInitialized) return
+        cur?.let { out.putLong("id", it.id) }
+        out.putLong("pos", if (verifying) resumeAt else player.currentPosition); out.putBoolean("play", false)
+        out.putFloat("speed", player.playbackParameters.speed)
+    }
+
+    /** שם וגודל של קובץ מבחוץ, לפרטים. נקרא ברקע כי האפליקציה השולחת יכולה להיות איטית. */
+    private fun readMeta(v: Video) = try {
+        contentResolver.query(v.uri, null, null, null, null)?.use { c ->
+            if (c.moveToFirst()) {
+                val name = c.getColumnIndex(android.provider.OpenableColumns.DISPLAY_NAME).takeIf { it >= 0 }?.let { c.getString(it) } ?: v.name
+                val size = c.getColumnIndex(android.provider.OpenableColumns.SIZE).takeIf { it >= 0 }?.let { c.getLong(it) } ?: 0L
+                runOnUiThread { list = listOf(v.copy(name = name, size = size)) }
+            }
+        }
+    } catch (_: Throwable) {}
 
     private fun updatePlayUi() {
         val ended = player.playbackState == Player.STATE_ENDED
@@ -251,7 +282,7 @@ class PlayerActivity : BaseActivity() {
         controlsOn = on
         val vis = if (on) View.VISIBLE else View.GONE
         topBar.visibility = vis; bottom.visibility = vis
-        playBtn.visibility = if (on) View.VISIBLE else View.GONE
+        playBtn.visibility = if (on && !verifying) View.VISIBLE else View.GONE
         // הסרטון עד קצה המסך; פסי המערכת מופיעים רק עם הכפתורים (ובמצב רוחב לא מופיעים)
         immersive(!on || resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE)
         if (on) scheduleHide()
@@ -262,8 +293,8 @@ class PlayerActivity : BaseActivity() {
     // ---- מחוות: צביטה לזום, גרירה בזום, לחיצה כפולה לדילוג 30 שניות
     private fun setupGestures() {
         val sg = ScaleGestureDetector(this, object : ScaleGestureDetector.SimpleOnScaleGestureListener() {
-            override fun onScale(d: ScaleGestureDetector): Boolean { scale = (scale * d.scaleFactor).coerceIn(1f, 5f); applyZoom(); return true }
-        })
+            override fun onScale(d: ScaleGestureDetector): Boolean { zoomTo(scale * d.scaleFactor, d.focusX, d.focusY); return true }
+        }).apply { isQuickScaleEnabled = false }
         val gd = GestureDetector(this, object : GestureDetector.SimpleOnGestureListener() {
             override fun onSingleTapConfirmed(e: MotionEvent): Boolean { showControls(!controlsOn); return true }
             override fun onDoubleTap(e: MotionEvent): Boolean {
@@ -277,13 +308,15 @@ class PlayerActivity : BaseActivity() {
         })
         // החלקה למטה סוגרת את הנגן וחוזרת לגלריה
         val slop = android.view.ViewConfiguration.get(this).scaledTouchSlop
-        var sx = 0f; var sy = 0f; var dismiss = false
+        var sx = 0f; var sy = 0f; var dismiss = false; var multi = false
         touch.setOnTouchListener { _, ev ->
             when (ev.actionMasked) {
-                MotionEvent.ACTION_DOWN -> { sx = ev.x; sy = ev.y; dismiss = false }
+                MotionEvent.ACTION_DOWN -> { sx = ev.x; sy = ev.y; dismiss = false; multi = false; resetStage() }
+                // אצבע שנייה: המחווה היא זום בלבד, עד שכל האצבעות עולות
+                MotionEvent.ACTION_POINTER_DOWN -> { multi = true; if (dismiss) { dismiss = false; resetStage(); showControls(true) } }
                 MotionEvent.ACTION_MOVE -> {
                     val dx = ev.x - sx; val dy = ev.y - sy
-                    if (!dismiss && scale <= 1f && ev.pointerCount == 1 && dy > slop * 2 && dy > kotlin.math.abs(dx) * 1.5f) {
+                    if (!dismiss && !multi && scale <= 1f && dy > slop * 2 && dy > kotlin.math.abs(dx) * 1.5f) {
                         dismiss = true; showControls(false); setTranslucent(true)
                     }
                     if (dismiss) {
@@ -296,10 +329,10 @@ class PlayerActivity : BaseActivity() {
                 }
                 MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> if (dismiss) {
                     dismiss = false
-                    if (ev.y - sy > Ui.dp(this, 110)) close()
+                    if (ev.actionMasked == MotionEvent.ACTION_UP && ev.y - sy > Ui.dp(this, 110)) close()
                     else {
                         stage.animate().translationX(0f).translationY(0f).scaleX(1f).scaleY(1f).setDuration(200).withEndAction { setTranslucent(false) }.start()
-                        android.animation.ValueAnimator.ofInt(bg.alpha, 255).apply { duration = 200; addUpdateListener { bg.alpha = it.animatedValue as Int } }.start()
+                        bgAnim = android.animation.ValueAnimator.ofInt(bg.alpha, 255).apply { duration = 200; addUpdateListener { bg.alpha = it.animatedValue as Int }; start() }
                         showControls(true)
                     }
                     return@setOnTouchListener true
@@ -309,10 +342,23 @@ class PlayerActivity : BaseActivity() {
         }
     }
 
+    private var bgAnim: android.animation.ValueAnimator? = null
+    private fun resetStage() {
+        stage.animate().cancel(); bgAnim?.cancel(); bgAnim = null
+        stage.translationX = 0f; stage.translationY = 0f; stage.scaleX = 1f; stage.scaleY = 1f; bg.alpha = 255
+    }
+
+    private fun zoomTo(s: Float, fx: Float, fy: Float) {
+        val n = s.coerceIn(1f, 5f)
+        val cx = fx - pv.width / 2f; val cy = fy - pv.height / 2f
+        tx = cx - (cx - tx) * n / scale; ty = cy - (cy - ty) * n / scale
+        scale = n; applyZoom()
+    }
+
     /** סגירה עם חזרה לתמונה הממוזערת ברשת. */
     private fun close() {
         val v = cur
-        if (!external && v != null && intent.getStringExtra("tn") != null) {
+        if (!external && v != null && v.id == startId && intent.getStringExtra("tn") != null) {
             player.pause()
             resetZoom()
             Thumbs.cached(v.id)?.let { poster.setImageBitmap(it); poster.visibility = View.VISIBLE }
@@ -352,11 +398,11 @@ class PlayerActivity : BaseActivity() {
             setOnMenuItemClickListener {
                 val v = cur
                 if (v != null) when (it.itemId) {
-                    1 -> Actions.rename(this@PlayerActivity, v) { list = Repo.byIds(ids); if (index >= list.size) index = list.size - 1 }
+                    1 -> Actions.rename(this@PlayerActivity, v) { n -> list = list.map { x -> if (x.id == v.id) x.copy(name = n) else x } }
                     2 -> { player.pause(); startActivity(Intent(this@PlayerActivity, TrimActivity::class.java).putExtra("id", v.id)) }
                     3 -> Actions.addToAlbum(this@PlayerActivity, listOf(v)) { toast("נוסף לאלבום") }
                     4 -> speedDialog()
-                    5 -> startActivity(Intent.createChooser(Intent(Intent.ACTION_VIEW).setDataAndType(v.uri, "video/*").addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION), null))
+                    5 -> try { startActivity(Intent.createChooser(Intent(Intent.ACTION_VIEW).setDataAndType(v.uri, "video/*").addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION), null)) } catch (_: Throwable) { toast("לא ניתן לפתוח את הקובץ") }
                 }
                 true
             }
@@ -369,18 +415,18 @@ class PlayerActivity : BaseActivity() {
             .setItems(speeds.map { "${it}x" }.toTypedArray()) { _, i -> player.setPlaybackSpeed(speeds[i]) }.show()
     }
 
-    private fun showDetails() { cur?.let { Details.show(this, it) } }
+    private fun showDetails() { if (!verifying) cur?.let { Details.show(this, it) } }
 
     private fun deleteCurrent() {
         val v = cur ?: return
         Actions.confirmTrash(this, listOf(v)) {
-            list = Repo.byIds(ids)
+            list = list.filter { it.id != v.id }
             if (list.isEmpty()) finish() else load(index.coerceAtMost(list.size - 1))
         }
     }
 
     // ---- כיוון מסך
-    override fun onConfigurationChanged(c: Configuration) { super.onConfigurationChanged(c); applyOrientation() }
+    override fun onConfigurationChanged(c: Configuration) { super.onConfigurationChanged(c); if (::player.isInitialized) applyOrientation() }
 
     private fun applyOrientation() {
         val land = resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
@@ -389,6 +435,6 @@ class PlayerActivity : BaseActivity() {
         window.decorView.post { applyZoom() }
     }
 
-    override fun onStop() { super.onStop(); player.pause() }
-    override fun onDestroy() { h.removeCallbacksAndMessages(null); if (::player.isInitialized) player.release(); super.onDestroy() }
+    override fun onStop() { super.onStop(); if (::player.isInitialized) player.pause() }
+    override fun onDestroy() { token++; io.shutdown(); h.removeCallbacksAndMessages(null); if (::player.isInitialized) player.release(); super.onDestroy() }
 }

@@ -17,6 +17,9 @@ class VideoPage(private val a: BaseActivity, private val title: String, private 
         gravity = Gravity.CENTER; visibility = View.GONE
         setBackgroundColor(Ui.surface(a))
     }
+    /** אזור הרשימה: הרשת, ידית הגלילה והודעת "אין פריטים". */
+    val listFrame = FastScrollFrame(a, grid)
+    private var empty: View? = null
     var topContent: View? = null           // תוכן מותאם לסרגל העליון כשלא בבחירה
     var onMenu: ((View) -> Unit)? = null
     var onDone: () -> Unit = {}            // אחרי פעולה: רענון
@@ -26,17 +29,32 @@ class VideoPage(private val a: BaseActivity, private val title: String, private 
         orientation = VERTICAL
         setBackgroundColor(Ui.bg(a))
         addView(top, Ui.lp(-1, -2))
-        addView(FastScrollFrame(a, grid), Ui.lp(-1, 0, 1f))
+        addView(listFrame, Ui.lp(-1, 0, 1f))
         addView(selBar, Ui.lp(-1, Ui.dp(a, 64)))
         grid.onSelection = { n -> updateBars(n) }
         updateBars(0)
     }
 
+    fun setEmpty(icon: Int, title: String, sub: String?) {
+        empty = Ui.emptyView(a, icon, title, sub).also { listFrame.addView(it, android.widget.FrameLayout.LayoutParams(-1, -1)) }
+    }
+
+    fun show(list: List<Video>) {
+        grid.videos = list
+        // "אין פריטים" רק כשבאמת אין: לא בזמן שהסריקה עוד רצה ברקע
+        empty?.visibility = if (list.isEmpty() && Repo.settled) View.VISIBLE else View.GONE
+    }
+
+    private var barsFor = -1
     private fun updateBars(n: Int) {
+        // באמצע בחירה משתנה רק המספר
+        if (grid.selecting && barsFor >= 0) { barsFor = n; countView?.text = "נבחרו $n"; return }
+        barsFor = if (grid.selecting) n else -1
         top.removeAllViews()
         if (grid.selecting) {
             top.addView(Ui.iconBtn(a, R.drawable.ic_close) { grid.clearSelection() })
-            top.addView(Ui.text(a, "נבחרו $n", 18f, Ui.fg(a), true), Ui.lp(0, -2, 1f))
+            countView = Ui.text(a, "נבחרו $n", 18f, Ui.fg(a), true)
+            top.addView(countView, Ui.lp(0, -2, 1f))
             top.addView(Ui.iconBtn(a, R.drawable.ic_done_all) { grid.selectedVideos().let { if (it.size < grid.videos.size) { grid.selected.addAll(grid.videos.map { v -> v.id }); grid.startSelecting() } else grid.clearSelection() } })
             selBar.visibility = View.VISIBLE
             buildSelBar()
@@ -56,11 +74,13 @@ class VideoPage(private val a: BaseActivity, private val title: String, private 
     /** מוסיף שורה (צ'יפים/באנר) מתחת לסרגל העליון */
     fun insertBelowTop(v: View) { addView(v, 1) }
 
+    private var countView: TextView? = null
+
     private fun act(label: String, icon: Int, danger: Boolean = false, onClick: () -> Unit): View = LinearLayout(a).apply {
         orientation = VERTICAL; gravity = Gravity.CENTER
         addView(Ui.icon(a, icon, 24, if (danger) 0xFFC5221F.toInt() else Ui.fg(a)))
         addView(TextView(a).apply { text = label; textSize = 11f; gravity = Gravity.CENTER; setTextColor(Ui.muted(a)); setPadding(0, Ui.dp(a, 2), 0, 0) })
-        setOnClickListener { onClick() }
+        setOnClickListener { if (grid.selected.isEmpty()) a.toast("לא נבחרו פריטים") else onClick() }
     }
 
     private fun buildSelBar() {
